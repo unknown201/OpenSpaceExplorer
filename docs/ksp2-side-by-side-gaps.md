@@ -42,6 +42,28 @@ listed here only so it is not lost.
 | SBS-P2 | No KSP2 trace exists for any flight, so ascent, SAS, wheel and gimbal feel are unproven | `tools/ksp2-control-capture` records time, inputs, attitude, rates, mass | `tools/compare_control_traces.py` is ready but has nothing to compare | `tools/ksp2-control-capture/README.md` | **done**: KSP2 traces exist for every physics row (runs 1-19, `tools/ksp2-parity-pilot`) |
 | SBS-P3 | Pad 01 stands 6 m higher | Craft sits at 111.9 m above sea level | 118.1 m | ascent traces | planets thread: **done** in PR 40 (a craft on pad 1 reads 111.9 m, as in KSP2) |
 
+### Physics shortcuts audit (2026-11-28)
+
+Josh asked why aerodynamics keeps needing fixes. In flight, OSE computes airflow forces part by part with KSP2's
+own model (drag cubes, lifting surfaces, control surfaces, occlusion, heating), and those match KSP2's traces
+(T2, T10, T11). The repeated failures came from places where the sim stands in a figure or a script for that
+general physics. This is the list from a sweep of `crates/ose-sim` for fitted constants, "our own figures"
+and scripted rates. **Active** means real crafts in the game take that path.
+
+| ID | Where | Shortcut | What KSP2 does | Status / plan |
+|---|---|---|---|---|
+| SC-1 | `flight::ground_pitch` | Planes on the runway pitched at the stock jet's fitted rate (0.51 rad/s^2 x q) | A rigid body on sprung wheel colliders | **Replaced**: PR #224 (moments about the mains), PR #225 (wheel springs). Editor planes match KSP2's take-offs; stock jet 1.12 s vs 0.96 s |
+| SC-2 | `flight.rs` landed branch, `wheels.rs` | **Active.** A landed craft is not a rigid body. A plane rolls along a heading (`Drive`), a rocket stands kinematically, and lift-off is a test of "thrust + lift beats gravity" | PhysX rigid bodies, wheel colliders and part colliders throughout | The root of most runway gaps. Making landed crafts the same rigid body as in flight, standing on their wheel and part contacts, is the real fix: a large change, done in steps behind the existing KSP2 taxi, landing-leg and slope tests |
+| SC-3 | `flight::GROUND_YAW_HOLD_S` (0.25 s) | **Active.** On the runway, SAS damps yaw with a fixed time constant, limited by the reaction wheels' and rudders' reach | SAS's PID drives the rudder and wheel steering | Goes with SC-2: route SAS through the surfaces and steering as in flight |
+| SC-4 | `flight::SLOPE_SETTLE_RAD_S` (1 rad/s), `surface::SLOPE_TOPPLE_RAD_S` (0.3 rad/s) | **Active.** A craft standing on a slope turns flush, or topples, at fixed rates | Gravity and contact torques on the rigid body | Goes with SC-2; the T15 slope runs (`run-slope.ps1`) are the check |
+| SC-5 | `structure::SUSPENSION_DECEL` (30 m/s^2) | **Active.** Legs and wheels absorb a hard landing as a fixed 3 g over their travel | The suspension springs and dampers (`Module_WheelSuspension`) | Use the wheel springs from #225 (sag-sized, damped) for touchdown loads; check against the T15 legs and `drops` runs |
+| SC-6 | `collide::RESTITUTION` 0.2, `collide::FRICTION` 0.5 | **Active.** Part-to-part contacts | PhysX materials per collider (`PhysicMaterial`, combine modes) | Read the stock physic materials from the decompile or the pilot and use them |
+| SC-7 | `structure::FAIRING_CD_FRONT/SIDE` (0.3 / 0.6) | **Active** for fairing shells only | Fairing drag cubes (procedural cube averaged with the default, as already ported for its heating) | Use the shell's cube as the drag model does for every other part |
+| SC-8 | `flight::CRASH_SPEED_MPS` (12 m/s) | **Active** for a part with no crash tolerance | Each part's `crashTolerance` | Check that every catalog part has one; then remove the fallback |
+| SC-9 | `structure::THRUST_LAG_S` (0.4 s) | Inactive in play: only legacy stage-only callers; the fuel-resolved path applies thrust the same tick | Thrust through the engine module, no lag beyond spool-up | Delete with the legacy callers |
+| SC-10 | `flight::MAX_TURN_RATE`, `ROLL_RATE_RAD_S`, `DEFAULT_CD` | Inactive in play: the attitude and drag fallbacks for a vessel without a structure (tests, Kerbals) | n/a | Leave; never reached by a craft with parts |
+| SC-11 | `collide::DECK_NEAR_GROUND_M`, `lib::NEAR_GROUND_M` (200 m), `flight::WALK_OFF_M`, `surface` rest heights | Gating figures for which pieces collide and when a Kerbal falls | n/a: engine scheduling, not forces | Keep; they decide what is simulated, not how |
+
 ### Visual fidelity
 
 | ID | Gap | KSP2 | OSE | Evidence | Owner |
