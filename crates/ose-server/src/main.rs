@@ -1419,10 +1419,10 @@ fn flight_readout(
         // points down
         roll_ref: if p.landed && !p.tipped && p.level {
             -up
-        } else if p.landed && !p.tipped {
+        } else if p.landed && !p.tipped && !p.walker {
             p.drive.roll_ref(p.r)
         } else {
-            // rolled about the axis from the horizon reference
+            // rolled about the axis from the horizon reference (a Kerbal's forward, standing or in the air)
             ose_sim::flight::vessel_top(p)
         },
         rcs_thrust_kn: p.rcs.thrust_kn as f32,

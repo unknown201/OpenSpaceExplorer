@@ -711,6 +711,11 @@ pub struct FlightView {
     kerbal_anim: Option<crate::kerbal_anim::Machine>,
     kerbal_was_landed: bool,
     flag_planted_ms: std::cell::Cell<Option<f64>>,
+    /// The player asked the flown Kerbal to jump (KSP2's tJump trigger), taken by the animator's next frame.
+    jump_asked: std::cell::Cell<bool>,
+    /// The flown Kerbal as last drawn, for the e2e hook `data-ose-kerbal`: animator state, heading (degrees from
+    /// north) and lean from upright (degrees).
+    kerbal_pose: Option<(crate::kerbal_anim::State, f64, f64)>,
     /// How far the flown vessel's wheels have rolled (m, signed by the drive direction) and when last updated.
     wheel_travel: f64,
     wheel_last_ms: f64,
@@ -829,6 +834,18 @@ impl FlightView {
         self.flag_planted_ms.set(Some(now_ms));
     }
 
+    /// The flown Kerbal jumps from the ground: its animator takes off (KSP2's tJump, set with the jump input
+    /// rather than read from the Kerbal's climb, which the push reaches only once it is in the air).
+    pub fn jump(&self) {
+        self.jump_asked.set(true);
+    }
+
+    /// The flown Kerbal as last drawn: `state=<animator state>;heading=<deg>;lean=<deg>`, or `None`.
+    pub fn kerbal_pose(&self) -> Option<String> {
+        self.kerbal_pose
+            .map(|(s, h, l)| format!("state={s:?};heading={h:.1};lean={l:.1}"))
+    }
+
     /// The planet renderer (made on first use), shared with the map view so the focused body looks the same
     /// there as in flight.
     pub fn planet_renderer(&mut self, gpu: &Renderer) -> &mut crate::planet::PlanetRenderer {
@@ -863,6 +880,8 @@ impl FlightView {
             kerbal_anim: None,
             kerbal_was_landed: true,
             flag_planted_ms: std::cell::Cell::new(None),
+            jump_asked: std::cell::Cell::new(false),
+            kerbal_pose: None,
             wheel_travel: 0.0,
             wheel_last_ms: 0.0,
             deployments: HashMap::new(),
@@ -1217,6 +1236,7 @@ impl FlightView {
 
     /// Draw the flight scene; returns the vessel's altitude above the sphere for the HUD.
     pub fn frame(&mut self, gpu: &mut Renderer, inp: &FlightInput) -> bool {
+        self.kerbal_pose = None;
         let spin = inp.spin.unwrap_or_else(|| {
             self.spins.get(inp.body_id).copied().unwrap_or(Spin {
                 period_s: 0.0,
@@ -2807,28 +2827,25 @@ impl FlightView {
             // keeps the vessel's attitude.
             let rot = match inp.stand {
                 Stand::Craft => vessel_rot,
-                Stand::Kerbal { .. } if !landed => vessel_rot,
                 Stand::Kerbal { .. } => {
-                    // Standing, the server's facing is straight up: the Kerbal faces the way it walks (its
-                    // held heading, as the original turns it at 800 degrees a second), and on a ladder the
-                    // craft it climbs. In the air (the jetpack) it faces where it points.
-                    let flight = inp.vessel.flight.as_ref();
-                    let holder = flight
+                    // The server turns the Kerbal as KSP2 turns its rigidbody: upright on the ground and through a
+                    // jump, facing the way it last walked (its heading turns toward the walk at 800 degrees a
+                    // second), and with the jetpack wherever the pack points it. On a ladder it faces the craft
+                    // it climbs.
+                    let holder = inp
+                        .vessel
+                        .flight
+                        .as_ref()
                         .and_then(|f| f.on_ladder)
                         .and_then(|(id, _)| inp.nearby_vessels.iter().find(|n| n.id == id))
                         .map(|n| to_model(n.pos - inp.body_pos, spin, inp.ut) - pos);
-                    let ahead = match holder {
-                        Some(to_craft) => to_craft,
-                        None if landed && matches!(att, AttitudeMode::PitchHeading { .. }) => {
-                            dir_to_model(r, attitude_dir(&att, r, v_rel, spin), spin, inp.ut)
+                    match holder
+                        .map(|to_craft| (to_craft - up * to_craft.dot(up)).normalize_or_zero())
+                    {
+                        Some(level) if level.length() > 0.5 => {
+                            quat_from_basis(up.cross(level), up, level)
                         }
-                        None => vessel_rot * DVec3::Y,
-                    };
-                    let level = (ahead - up * ahead.dot(up)).normalize_or_zero();
-                    if level.length() > 0.5 {
-                        quat_from_basis(up.cross(level), up, level)
-                    } else {
-                        DQuat::from_rotation_arc(DVec3::Y, up)
+                        _ => vessel_rot,
                     }
                 }
                 Stand::Flag => DQuat::from_rotation_arc(DVec3::Y, up),
@@ -2876,7 +2893,8 @@ impl FlightView {
                     on_ladder: on_ladder || boarding,
                     falling,
                     // leaving the ground going up is a jump; otherwise it walked or let go off something
-                    jump: falling && self.kerbal_was_landed && self.climb_speed > 0.8,
+                    jump: self.jump_asked.take()
+                        || (falling && self.kerbal_was_landed && self.climb_speed > 0.8),
                     plant_flag: self
                         .flag_planted_ms
                         .get()
@@ -2917,6 +2935,22 @@ impl FlightView {
                     .iter()
                     .max_by(|a, b| a.3.total_cmp(&b.3))
                     .map(|c| c.0);
+                {
+                    let north = (DVec3::Y - up * up.y).normalize_or_zero();
+                    let east = north.cross(up);
+                    let f = rot * DVec3::Z;
+                    let heading = f
+                        .dot(east)
+                        .atan2(f.dot(north))
+                        .to_degrees()
+                        .rem_euclid(360.0);
+                    let lean = (rot * DVec3::Y)
+                        .dot(up)
+                        .clamp(-1.0, 1.0)
+                        .acos()
+                        .to_degrees();
+                    self.kerbal_pose = Some((machine.state(), heading, lean));
+                }
                 // The rigid stand-in bobs with its stride; the animated Kerbal walks.
                 let animated = gpu.has_model("kerbal:anim_m") || gpu.has_model("kerbal:anim_f");
                 if landed && self.walk_speed > 0.2 && !animated {
