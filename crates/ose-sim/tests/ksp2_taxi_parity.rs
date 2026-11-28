@@ -204,10 +204,7 @@ fn the_jets_weight_rests_on_its_wheels_as_in_ksp2() {
 
 /// Set down from just above the runway, level, the jet comes to rest on its wheels' springs as KSP2's does:
 /// nose down 2.7 degrees (strike taxi, settled with the brakes on), its springs carrying it as they do at rest.
-/// Open (audit SC-2 step 1): in the flight step its wheels still meet the runway on their gear boxes, not at
-/// KSP2's wheel colliders, and it rests at -1.24 degrees (and never settles to `landed`).
 #[test]
-#[ignore]
 fn the_jet_set_down_on_its_springs_rests_as_in_ksp2() {
     let (mut u, v, _) = on_runway();
     u.set_drive(v, 0.0, 0.0, true);

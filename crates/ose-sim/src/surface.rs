@@ -433,6 +433,12 @@ impl Structure {
                             -half.y * lowest(nl.y),
                             -half.z * lowest(nl.z),
                         );
+                    // a wheel stands on its collider's rim, under its hub along the ground's normal
+                    let bottom = if self.is_wheel(i) {
+                        self.wheel_hub(i) - nl * gear.radius_m
+                    } else {
+                        bottom
+                    };
                     let arm = world(frame, bottom - mass.centre_m);
                     let foot = p.r + arm;
                     let compression =

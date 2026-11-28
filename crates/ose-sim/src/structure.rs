@@ -2837,8 +2837,37 @@ impl Structure {
     pub fn rest_sag_m(&self, i: usize) -> f64 {
         match (&self.gear_defs[i], self.gear_out[i]) {
             (Some(g), true) if g.leg => 0.5 * g.suspension_m.max(0.0),
+            // a wheel sits pushed in as far as KSP2's automatic spring holds it (`flight::static_sag`)
+            (Some(g), true) if self.is_wheel(i) => {
+                g.suspension_m.max(0.0) * crate::flight::static_sag(&self.part_ids[i])
+            }
             _ => 0.0,
         }
+    }
+
+    /// A landing gear's or rover's wheel, out: it meets the ground at its wheel collider (`wheel_hub`,
+    /// `radius_m`), as KSP2's `WheelCollider` does, not on its part's box.
+    pub fn is_wheel(&self, i: usize) -> bool {
+        self.gear_out[i]
+            && self.gear_defs[i]
+                .as_ref()
+                .is_some_and(|g| !g.leg && g.radius_m > 0.0)
+    }
+
+    /// Where a wheel's hub hangs with its suspension let all the way out, vessel frame. KSP2's
+    /// `WheelCollider` sits `center` above its `wheelCol` transform (`wheel_position`) along the part's +Y,
+    /// and its wheel hangs up to `suspensionDistance` below that (strike taxi -geo: `colliders.csv` centre,
+    /// `taxi-geometry.csv` `wheel_centre` and `wheel_pose`).
+    pub fn wheel_hub(&self, i: usize) -> DVec3 {
+        let travel = self.gear_defs[i]
+            .as_ref()
+            .map_or(0.0, |g| g.suspension_m.max(0.0));
+        let centre = crate::flight::wheel_collider_centre(&self.part_ids[i]);
+        self.wheel_position(i)
+            + crate::rigid::to_vessel(aero::rotate(
+                self.part_rot[i],
+                DVec3::new(0.0, centre - travel, 0.0),
+            ))
     }
 
     /// Part `i`'s model hull, when it has one and is not folded out.
@@ -2857,6 +2886,30 @@ impl Structure {
     /// not on the corners of their boxes), or its box's corners for a part without one and for landing gear,
     /// whose wheel or foot and suspension stand on the box (`gear_defs`).
     pub fn ground_points(&self, i: usize) -> Vec<DVec3> {
+        if self.is_wheel(i) {
+            // the wheel's rim: points round a sphere of its radius about its hub, hanging free
+            let c = self.wheel_hub(i);
+            let r = self.gear_defs[i].as_ref().map_or(0.0, |g| g.radius_m);
+            let d = r / 3f64.sqrt();
+            let mut out = Vec::with_capacity(14);
+            for k in 0..3 {
+                for s in [-1.0, 1.0] {
+                    let mut v = [0.0; 3];
+                    v[k] = s * r;
+                    out.push(c + DVec3::new(v[0], v[1], v[2]));
+                }
+            }
+            for k in 0..8 {
+                out.push(
+                    c + DVec3::new(
+                        if k & 1 == 0 { -d } else { d },
+                        if k & 2 == 0 { -d } else { d },
+                        if k & 4 == 0 { -d } else { d },
+                    ),
+                );
+            }
+            return out;
+        }
         if self.gear_defs[i].is_none() {
             if let Some(h) = self.model_hull(i) {
                 return h.points_at(self.rigid.rest_position(i));
