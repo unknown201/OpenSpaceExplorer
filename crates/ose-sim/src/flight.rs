@@ -448,6 +448,9 @@ pub struct Powered {
     /// What is left of a jump's push, s.
     #[serde(default)]
     pub eva_push_s: f64,
+    /// How fast a Kerbal on the ground turns toward the way it walks, rad/s (KSP2's `RotateForwardAngularVelocity`).
+    #[serde(default)]
+    pub eva_turn_rad_s: f64,
     /// A Kerbal in the water (`crate::swim`): its water-drag state while it floats, `None` out of the water.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eva_water: Option<crate::swim::InWater>,
@@ -945,6 +948,55 @@ pub const JUMP_PUSH_S: f64 = 0.286;
 /// takes some back before it moves: KSP2 trace run 14 (walk set to 0.8 m/s, run to 2.2) moves at 0.65 and
 /// 2.05 m/s, the same 0.15 m/s a 0.02 s tick, which is this friction coefficient times gravity times the tick.
 pub const KERBAL_GROUND_FRICTION: f64 = 0.765;
+/// How a Kerbal turns to face the way it walks (`MoveGroundKerbalCharacterStateHandler.ProcessOnGroundMoveRotate`,
+/// the installed eva_kerbal part's Data_Kerbal): toward `WalkRotateAngularSpeed` (800 deg/s) at
+/// `WalkRotateChangeAngularSpeed` (500 deg/s^2), the run's 1000 and 600, eased between them with the pace.
+pub const WALK_TURN_DEG_S: f64 = 800.0;
+pub const WALK_TURN_CHANGE_DEG_S2: f64 = 500.0;
+pub const RUN_TURN_DEG_S: f64 = 1000.0;
+pub const RUN_TURN_CHANGE_DEG_S2: f64 = 600.0;
+
+/// A Kerbal's forward, level about `up`, turned toward `want` as KSP2's `ProcessRotateUsingAngularVelocity`
+/// does: the turn rate approaches `max` at `change` a second, never past the remaining angle. Returns the new
+/// forward and turn rate.
+pub fn turn_kerbal(
+    forward: DVec3,
+    want: DVec3,
+    up: DVec3,
+    rate_rad_s: f64,
+    max_rad_s: f64,
+    change_rad_s2: f64,
+    dt: f64,
+) -> (DVec3, f64) {
+    let angle = forward.dot(want).clamp(-1.0, 1.0).acos();
+    // KSP2's `RotateDesiredDirectionEqualAngle` threshold (0.999998 on the dot product)
+    if forward.dot(want) >= 0.999998 || dt <= 0.0 {
+        return (want, 0.0);
+    }
+    let rate = if rate_rad_s < max_rad_s {
+        (rate_rad_s + change_rad_s2 * dt).min(max_rad_s)
+    } else {
+        (rate_rad_s - change_rad_s2 * dt).max(max_rad_s)
+    };
+    let rate = rate.min(angle / dt);
+    // about up (the fallback axis when it faces straight away)
+    let axis = forward.cross(want);
+    let sign = if axis.length() > 1e-9 && axis.dot(up) < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let turned = rotate(forward, up * (sign * rate), dt);
+    let level = (turned - up * turned.dot(up)).normalized();
+    (level, rate)
+}
+
+/// The level part of `v` about `up`, or `None` when `v` points (near) along `up`.
+fn level_of(v: DVec3, up: DVec3) -> Option<DVec3> {
+    let l = v - up * v.dot(up);
+    (l.length() > 1e-6).then(|| l.normalized())
+}
+
 /// How fast the attitude hold stops a rolling craft's yaw, s (a stability-assist time constant).
 pub const GROUND_YAW_HOLD_S: f64 = 0.25;
 
@@ -1262,6 +1314,7 @@ impl Powered {
             eva_hop: false,
             eva_sprint: 0.0,
             eva_push_s: 0.0,
+            eva_turn_rad_s: 0.0,
             eva_water: None,
             eva_camera: None,
             eva_align: false,
@@ -2249,6 +2302,12 @@ pub fn integrate_with_propulsion(
                 + by * allocation.force_kn.y
                 + bz * allocation.force_kn.z;
         }
+        // a Kerbal stands upright and keeps facing the way it last faced (KSP2 turns its rigidbody only
+        // toward where it walks); a craft's heading lives in its drive instead
+        let kerbal_forward = p
+            .walker
+            .then(|| level_of(vessel_top(p), p.r.normalized()))
+            .flatten();
         p.own_top = DVec3::ZERO;
         let mut ground_stick = None;
         if !p.tipped {
@@ -2265,6 +2324,32 @@ pub fn integrate_with_propulsion(
             } else {
                 // standing on its base, flush with the ground under it (KSP2's colliders on a slope)
                 settle_toward(p.facing, ground_normal(body, terrain, p.r, ut), dt)
+            };
+        }
+        if let Some(forward) = kerbal_forward {
+            let up = p.r.normalized();
+            p.own_top = match walk_dir {
+                Some(want) => {
+                    let s = p.eva_sprint.clamp(0.0, 1.0);
+                    let max = WALK_TURN_DEG_S + (RUN_TURN_DEG_S - WALK_TURN_DEG_S) * s;
+                    let change = WALK_TURN_CHANGE_DEG_S2
+                        + (RUN_TURN_CHANGE_DEG_S2 - WALK_TURN_CHANGE_DEG_S2) * s;
+                    let (f, rate) = turn_kerbal(
+                        forward,
+                        want,
+                        up,
+                        p.eva_turn_rad_s,
+                        max.to_radians(),
+                        change.to_radians(),
+                        dt,
+                    );
+                    p.eva_turn_rad_s = rate;
+                    f
+                }
+                None => {
+                    p.eva_turn_rad_s = 0.0;
+                    forward
+                }
             };
         }
         p.angvel = DVec3::ZERO;
@@ -2467,8 +2552,13 @@ pub fn integrate_with_propulsion(
                     walk_dir.map(|d| d * (pace * p.throttle.min(1.0) * JUMP_RUN_MULTIPLIER));
                 p.landed = false;
                 p.eva_push_s = JUMP_PUSH_S;
-                p.v = omega_v.cross(p.r) + ahead.unwrap_or(DVec3::ZERO);
-                p.r = p.r + up * 0.01;
+                // it leaves from where the turning ground carries it this tick, as every other path here does
+                // (left behind, on Kerbin it would take off 3.5 m from where it stood, under the ground's slope)
+                let (s, c) = (omega * dt).sin_cos();
+                let turn = |v: DVec3| DVec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+                p.r = turn(p.r + up * 0.01);
+                p.own_top = turn(p.own_top);
+                p.v = omega_v.cross(p.r) + turn(ahead.unwrap_or(DVec3::ZERO));
                 return out;
             }
             // on wheels: drive along the ground (a level craft along its nose, pushed by its engines too)
@@ -2531,6 +2621,12 @@ pub fn integrate_with_propulsion(
             let ang = omega * dt;
             let (s, c) = ang.sin_cos();
             p.r = DVec3::new(p.r.x * c - p.r.y * s, p.r.x * s + p.r.y * c, p.r.z);
+            // a Kerbal's heading turns with the ground under it
+            p.own_top = DVec3::new(
+                p.own_top.x * c - p.own_top.y * s,
+                p.own_top.x * s + p.own_top.y * c,
+                p.own_top.z,
+            );
             rolling = DVec3::new(
                 rolling.x * c - rolling.y * s,
                 rolling.x * s + rolling.y * c,
@@ -2630,6 +2726,11 @@ pub fn integrate_with_propulsion(
         .flatten()
     {
         p.r = previous_r + (p.r - previous_r) * hit;
+        // a Kerbal lands facing the way it faced in the air, upright
+        let kerbal_forward = p
+            .walker
+            .then(|| level_of(vessel_top(p), p.r.normalized()))
+            .flatten();
         let hit_ut = ut + dt * hit;
         let ground = support_radius(p.walker, body, terrain, p.r, hit_ut);
         let v_surf = p.v - omega_v.cross(p.r);
@@ -2700,7 +2801,9 @@ pub fn integrate_with_propulsion(
         let rolling = turn(rolling);
         p.v = omega_v.cross(p.r) + rolling;
         p.landed = true;
-        p.own_top = DVec3::ZERO;
+        p.own_top = kerbal_forward
+            .and_then(|f| level_of(turn(f), p.r.normalized()))
+            .unwrap_or(DVec3::ZERO);
         p.eva_hop = false;
         p.eva_push_s = 0.0;
         p.angvel = DVec3::ZERO;
@@ -2725,12 +2828,13 @@ pub fn integrate_with_propulsion(
     if let Some(deck) = p.deck.filter(|_| p.walker && !p.landed) {
         if p.r.length() <= deck.radius_m {
             let up = p.r.normalized();
+            let forward = level_of(vessel_top(p), up);
             let v_rel = p.v - deck.v;
             p.r = up * deck.radius_m;
             p.v = deck.v;
             p.facing = up;
             p.landed = true;
-            p.own_top = DVec3::ZERO;
+            p.own_top = forward.unwrap_or(DVec3::ZERO);
             p.eva_hop = false;
             p.eva_push_s = 0.0;
             p.angvel = DVec3::ZERO;

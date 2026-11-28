@@ -12966,6 +12966,10 @@ impl App {
         let run = landed && shift;
         // A press is caught on key down, so a tap shorter than a frame still jumps.
         let jump = std::mem::take(&mut self.eva_jump) && ((landed && !swimming) || on_ladder);
+        #[cfg(target_arch = "wasm32")]
+        if jump && !on_ladder {
+            self.flight3d.jump();
+        }
         let grab = std::mem::take(&mut self.eva_grab);
         let climb = if on_ladder { walk as f32 } else { 0.0 };
         if run != self.eva_run_sent || jump || grab || climb != self.eva_climb_sent {
@@ -16809,6 +16813,10 @@ impl App {
                 .ok();
                 hud.set_attribute("data-ose-effect-assets", &gpu.effect_assets())
                     .ok();
+                match self.flight3d.kerbal_pose() {
+                    Some(pose) => hud.set_attribute("data-ose-kerbal", &pose).ok(),
+                    None => hud.remove_attribute("data-ose-kerbal").ok(),
+                };
             }
         }
         drawn
