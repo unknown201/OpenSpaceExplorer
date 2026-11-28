@@ -7,7 +7,7 @@
   "ThumbnailPath": "\\\\Workspaces\\Stock04_Jet.png",
   "Mass": 7.838925,
   "SaveTime": 638097350437972720,
-  "Parts": 6,
+  "Parts": 7,
   "Stages": 1,
   "IsAutoSave": false,
   "CampaignName": "Default164",
@@ -61,11 +61,11 @@
        },
        "AllParts": [
         {
-         "Guid": "5b337a1b-dd76-58ea-9a03-42daba83f31f",
+         "Guid": "9d7043e0-942a-5507-80aa-80266be35c13",
          "DebugName": null
         },
         {
-         "Guid": "9d7043e0-942a-5507-80aa-80266be35c13",
+         "Guid": "f3c58ad9-4259-545d-ab64-f5a660a0843c",
          "DebugName": null
         }
        ]
@@ -79,11 +79,11 @@
        },
        "AllParts": [
         {
-         "Guid": "f3c58ad9-4259-545d-ab64-f5a660a0843c",
+         "Guid": "a8d6c0d3-ccd5-5886-9ff7-e4ec0f32d237",
          "DebugName": null
         },
         {
-         "Guid": "a8d6c0d3-ccd5-5886-9ff7-e4ec0f32d237",
+         "Guid": "e5abe335-ccfd-5370-88e2-ce1b1208e8c0",
          "DebugName": null
         }
        ]
@@ -162,11 +162,11 @@
       },
       "AllParts": [
        {
-        "Guid": "5b337a1b-dd76-58ea-9a03-42daba83f31f",
+        "Guid": "9d7043e0-942a-5507-80aa-80266be35c13",
         "DebugName": null
        },
        {
-        "Guid": "9d7043e0-942a-5507-80aa-80266be35c13",
+        "Guid": "f3c58ad9-4259-545d-ab64-f5a660a0843c",
         "DebugName": null
        }
       ]
@@ -180,11 +180,11 @@
       },
       "AllParts": [
        {
-        "Guid": "f3c58ad9-4259-545d-ab64-f5a660a0843c",
+        "Guid": "a8d6c0d3-ccd5-5886-9ff7-e4ec0f32d237",
         "DebugName": null
        },
        {
-        "Guid": "a8d6c0d3-ccd5-5886-9ff7-e4ec0f32d237",
+        "Guid": "e5abe335-ccfd-5370-88e2-ce1b1208e8c0",
         "DebugName": null
        }
       ]
@@ -243,10 +243,10 @@
          "IsDynamic": false,
          "attachedPartGuid": null,
          "AttachedPartGuid": {
-          "Guid": "00000000-0000-0000-0000-000000000000",
+          "Guid": "5b337a1b-dd76-58ea-9a03-42daba83f31f",
           "DebugName": null
          },
-         "attachedPartNodeID": "",
+         "attachedPartNodeID": "bottom",
          "SizeForDynamic": 0.0,
          "LocalPositionForDynamic": {
           "x": 0.0,
@@ -587,6 +587,449 @@
       "partGuid": null,
       "PartGuid": {
        "Guid": "5b337a1b-dd76-58ea-9a03-42daba83f31f",
+       "DebugName": null
+      },
+      "partName": "probe_0v_octagonal_electricity_1x1",
+      "partState": {
+       "partOwnerGuid": null,
+       "PartOwnerGuid": {
+        "Guid": "00000000-0000-0000-0000-000000000000",
+        "DebugName": null
+       },
+       "partStatus": "NONE",
+       "attachNodeStates": [
+        {
+         "nodeId": "bottom",
+         "IsDynamic": false,
+         "attachedPartGuid": null,
+         "AttachedPartGuid": {
+          "Guid": "bdebdc91-d537-5c48-9177-7bbf60019060",
+          "DebugName": null
+         },
+         "attachedPartNodeID": "top",
+         "SizeForDynamic": 0.0,
+         "LocalPositionForDynamic": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "LocalRotationForDynamic": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 0.0
+         }
+        },
+        {
+         "nodeId": "top",
+         "IsDynamic": false,
+         "attachedPartGuid": null,
+         "AttachedPartGuid": {
+          "Guid": "00000000-0000-0000-0000-000000000000",
+          "DebugName": null
+         },
+         "attachedPartNodeID": "",
+         "SizeForDynamic": 0.0,
+         "LocalPositionForDynamic": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "LocalRotationForDynamic": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 0.0
+         }
+        }
+       ],
+       "resources": {
+        "ElectricCharge": {
+         "name": "ElectricCharge",
+         "storedUnits": 5.0,
+         "capacityUnits": 5.0
+        }
+       },
+       "localPosition": {
+        "x": 0.0,
+        "y": -4.440892098500626e-16,
+        "z": 3.981062176293946
+       },
+       "originalAttachLocalPosition": {
+        "x": 0.0,
+        "y": 0.108001708984375,
+        "z": 0.0
+       },
+       "localRotation": {
+        "x": 0.7071067811865476,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 0.7071067811865476
+       },
+       "UserRotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0,
+        "w": 1.0
+       },
+       "isMirrored": false,
+       "StageIndex": 0,
+       "FuelCrossfeed": true,
+       "partPropertyOverrides": null
+      },
+      "PartModulesState": [
+       {
+        "Name": "PartComponentModule_Command",
+        "ComponentType": "KSP.Sim.impl.PartComponentModule_Command, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "BehaviourType": "KSP.Modules.Module_Command, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "ModuleData": [
+         {
+          "Name": "Data_Command",
+          "ModuleType": "KSP.Modules.Module_Command, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "DataType": "KSP.Modules.Data_Command, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Modules.Data_Command, Assembly-CSharp",
+           "controlStatus": {
+            "ContextKey": "controlStatus",
+            "storedValue": "FullyFunctional"
+           },
+           "isCommandEnabled": {
+            "ContextKey": "isCommandEnabled",
+            "storedValue": true
+           },
+           "activeControlName": {
+            "ContextKey": "activeControlName",
+            "storedValue": "default"
+           },
+           "hibernate": {
+            "ContextKey": "hibernate",
+            "storedValue": false
+           },
+           "hibernateInWarp": {
+            "ContextKey": "hibernateInWarp",
+            "storedValue": false
+           },
+           "RequestConfigs": [
+            {
+             "FlowResource": {
+              "Value": 3
+             },
+             "FlowUnits": 0.0,
+             "TargetUnits": 0.0,
+             "FlowDirection": "FLOW_OUTBOUND",
+             "FlowModeOverride": "NULL",
+             "FlowPriorityOffset": 0.0,
+             "IngredientOverrides": null
+            }
+           ],
+           "ModuleType": "KSP.Modules.Module_Command, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "DataType": "KSP.Modules.Data_Command, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         },
+         {
+          "Name": "Data_ModuleActions",
+          "ModuleType": null,
+          "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp",
+           "customActionMappings": {},
+           "ModuleType": null,
+           "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         }
+        ]
+       },
+       {
+        "Name": "PartComponentModule_Drag",
+        "ComponentType": "KSP.Sim.impl.PartComponentModule_Drag, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "BehaviourType": "KSP.Modules.Module_Drag, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "ModuleData": [
+         {
+          "Name": "Data_Drag",
+          "ModuleType": "KSP.Modules.Module_Drag, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "DataType": "KSP.Modules.Data_Drag, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Modules.Data_Drag, Assembly-CSharp",
+           "UpdateExposedArea": false,
+           "DragForceDirection": {
+            "ContextKey": "DragForceDirection",
+            "storedValue": {
+             "x": 0.0,
+             "y": 0.0,
+             "z": 0.0
+            }
+           },
+           "DragForceMagnitude": {
+            "ContextKey": "DragForceMagnitude",
+            "storedValue": 0.0
+           },
+           "LiftForceDirection": {
+            "ContextKey": "LiftForceDirection",
+            "storedValue": {
+             "x": 0.0,
+             "y": 0.0,
+             "z": 0.0
+            }
+           },
+           "LiftForceMagnitude": {
+            "ContextKey": "LiftForceMagnitude",
+            "storedValue": 0.0
+           },
+           "ReferenceArea": {
+            "ContextKey": "ReferenceArea",
+            "storedValue": 0.0
+           },
+           "ExposedArea": {
+            "ContextKey": "ExposedArea",
+            "storedValue": 0.0
+           },
+           "TotalArea": {
+            "ContextKey": "TotalArea",
+            "storedValue": 0.0
+           },
+           "ModuleType": "KSP.Modules.Module_Drag, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "DataType": "KSP.Modules.Data_Drag, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         },
+         {
+          "Name": "Data_ModuleActions",
+          "ModuleType": null,
+          "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp",
+           "customActionMappings": {},
+           "ModuleType": null,
+           "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         }
+        ]
+       },
+       {
+        "Name": "PartComponentModule_Color",
+        "ComponentType": "KSP.Sim.impl.PartComponentModule_Color, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "BehaviourType": "KSP.Modules.Module_Color, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "ModuleData": [
+         {
+          "Name": "Data_Color",
+          "ModuleType": "KSP.Modules.Module_Color, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "DataType": "KSP.Modules.Data_Color, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Modules.Data_Color, Assembly-CSharp",
+           "Base": {
+            "ContextKey": "Base",
+            "storedValue": {
+             "r": 0.7629493,
+             "g": 0.762941658,
+             "b": 0.762941658,
+             "a": 1.0
+            }
+           },
+           "Accent": {
+            "ContextKey": "Accent",
+            "storedValue": {
+             "r": 0.401667327,
+             "g": 0.426012844,
+             "b": 0.47318238,
+             "a": 1.0
+            }
+           },
+           "ModuleType": "KSP.Modules.Module_Color, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "DataType": "KSP.Modules.Data_Color, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         },
+         {
+          "Name": "Data_ModuleActions",
+          "ModuleType": null,
+          "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp",
+           "customActionMappings": {},
+           "ModuleType": null,
+           "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         }
+        ]
+       },
+       {
+        "Name": "PartComponentModule_ResourceCapacities",
+        "ComponentType": "KSP.Sim.impl.PartComponentModule_ResourceCapacities, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "BehaviourType": "KSP.Modules.Module_ResourceCapacities, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "ModuleData": [
+         {
+          "Name": "Data_ResourceCapacities",
+          "ModuleType": "KSP.Modules.Module_ResourceCapacities, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "DataType": "KSP.Modules.Data_ResourceCapacities, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Modules.Data_ResourceCapacities, Assembly-CSharp",
+           "ModuleType": "KSP.Modules.Module_ResourceCapacities, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "DataType": "KSP.Modules.Data_ResourceCapacities, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         },
+         {
+          "Name": "Data_ModuleActions",
+          "ModuleType": null,
+          "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp",
+           "customActionMappings": {},
+           "ModuleType": null,
+           "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         }
+        ]
+       },
+       {
+        "Name": "PartComponentModule_ReactionWheel",
+        "ComponentType": "KSP.Sim.impl.PartComponentModule_ReactionWheel, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "BehaviourType": "KSP.Modules.Module_ReactionWheel, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "ModuleData": [
+         {
+          "Name": "Data_ReactionWheel",
+          "ModuleType": "KSP.Modules.Module_ReactionWheel, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "DataType": "KSP.Modules.Data_ReactionWheel, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Modules.Data_ReactionWheel, Assembly-CSharp",
+           "WheelAuthority": {
+            "ContextKey": "WheelAuthority",
+            "storedValue": 1.0
+           },
+           "WheelActuatorMode": {
+            "ContextKey": "WheelActuatorMode",
+            "storedValue": "All"
+           },
+           "ToggleTorque": {
+            "ContextKey": "ToggleTorque",
+            "storedValue": true
+           },
+           "StatusText": {
+            "ContextKey": "StatusText",
+            "storedValue": "Idle"
+           },
+           "WheelState": "Active",
+           "HasResourcesToOperate": false,
+           "HasPendingResourceActivity": false,
+           "HasPendingInputActivity": false,
+           "InputVector": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+           },
+           "ModuleType": "KSP.Modules.Module_ReactionWheel, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "DataType": "KSP.Modules.Data_ReactionWheel, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         },
+         {
+          "Name": "Data_ModuleActions",
+          "ModuleType": null,
+          "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp",
+           "customActionMappings": {},
+           "ModuleType": null,
+           "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         }
+        ]
+       },
+       {
+        "Name": "PartComponentModule_DataTransmitter",
+        "ComponentType": "KSP.Sim.impl.PartComponentModule_DataTransmitter, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "BehaviourType": "KSP.Modules.Module_DataTransmitter, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "ModuleData": [
+         {
+          "Name": "Data_Transmitter",
+          "ModuleType": "KSP.Modules.Module_DataTransmitter, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "DataType": "KSP.Modules.Data_Transmitter, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Modules.Data_Transmitter, Assembly-CSharp",
+           "DataTransmissionInterval": 0.5,
+           "DataPacketSize": 10.0,
+           "ExtendWhileTransmitting": false,
+           "ModuleType": "KSP.Modules.Module_DataTransmitter, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "DataType": "KSP.Modules.Data_Transmitter, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         },
+         {
+          "Name": "Data_ModuleActions",
+          "ModuleType": null,
+          "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "Data": null,
+          "DataObject": {
+           "$type": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp",
+           "customActionMappings": {},
+           "ModuleType": null,
+           "DataType": "KSP.Sim.Definitions.Data_ModuleActions, Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+           "IsActiveInStagingProp": {
+            "ContextKey": null,
+            "storedValue": false
+           }
+          }
+         }
+        ]
+       }
+      ],
+      "ModulesState": null,
+      "LegacyModulesState": null
+     },
+     {
+      "partGuid": null,
+      "PartGuid": {
+       "Guid": "9d7043e0-942a-5507-80aa-80266be35c13",
        "DebugName": null
       },
       "partName": "wing_1v_procedural_light",
@@ -1032,7 +1475,7 @@
      {
       "partGuid": null,
       "PartGuid": {
-       "Guid": "9d7043e0-942a-5507-80aa-80266be35c13",
+       "Guid": "f3c58ad9-4259-545d-ab64-f5a660a0843c",
        "DebugName": null
       },
       "partName": "wing_1v_procedural_light",
@@ -1478,7 +1921,7 @@
      {
       "partGuid": null,
       "PartGuid": {
-       "Guid": "f3c58ad9-4259-545d-ab64-f5a660a0843c",
+       "Guid": "a8d6c0d3-ccd5-5886-9ff7-e4ec0f32d237",
        "DebugName": null
       },
       "partName": "landinggear_1v",
@@ -1495,7 +1938,7 @@
          "IsDynamic": false,
          "attachedPartGuid": null,
          "AttachedPartGuid": {
-          "Guid": "5b337a1b-dd76-58ea-9a03-42daba83f31f",
+          "Guid": "9d7043e0-942a-5507-80aa-80266be35c13",
           "DebugName": null
          },
          "attachedPartNodeID": "",
@@ -2120,7 +2563,7 @@
      {
       "partGuid": null,
       "PartGuid": {
-       "Guid": "a8d6c0d3-ccd5-5886-9ff7-e4ec0f32d237",
+       "Guid": "e5abe335-ccfd-5370-88e2-ce1b1208e8c0",
        "DebugName": null
       },
       "partName": "landinggear_1v",
@@ -2137,7 +2580,7 @@
          "IsDynamic": false,
          "attachedPartGuid": null,
          "AttachedPartGuid": {
-          "Guid": "9d7043e0-942a-5507-80aa-80266be35c13",
+          "Guid": "f3c58ad9-4259-545d-ab64-f5a660a0843c",
           "DebugName": null
          },
          "attachedPartNodeID": "",
@@ -2762,7 +3205,7 @@
      {
       "partGuid": null,
       "PartGuid": {
-       "Guid": "e5abe335-ccfd-5370-88e2-ce1b1208e8c0",
+       "Guid": "bb65cae9-8f11-5ce0-a512-a4863859100c",
        "DebugName": null
       },
       "partName": "landinggear_0v_steerable",

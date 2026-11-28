@@ -2037,6 +2037,43 @@
       },
       {
         "guid": "p2",
+        "part_id": "probe_0v_octagonal_electricity_1x1",
+        "parent": 0,
+        "own_node": "bottom",
+        "parent_node": "top",
+        "local_position": {
+          "x": 0.0,
+          "y": -4.440892098500626e-16,
+          "z": 3.981062176293946
+        },
+        "local_rotation": {
+          "x": 0.7071067811865476,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 0.7071067811865476
+        },
+        "stage_index": 0,
+        "fuel_crossfeed": true,
+        "resources": [
+          {
+            "resource": "ElectricCharge",
+            "stored_units": 5.0,
+            "capacity_units": 5.0
+          }
+        ],
+        "fuel_line_target": null,
+        "colors": null,
+        "flight": null,
+        "actions": [],
+        "symmetry": 0,
+        "shape": null,
+        "fairing": null,
+        "shroud_shields": null,
+        "chute": null,
+        "control": null
+      },
+      {
+        "guid": "p3",
         "part_id": "wing_1v_procedural_light",
         "parent": 0,
         "own_node": "srfAttach",
@@ -2083,7 +2120,7 @@
         "control": null
       },
       {
-        "guid": "p3",
+        "guid": "p4",
         "part_id": "wing_1v_procedural_light",
         "parent": 0,
         "own_node": "srfAttach",
@@ -2123,9 +2160,9 @@
         "control": null
       },
       {
-        "guid": "p4",
+        "guid": "p5",
         "part_id": "landinggear_1v",
-        "parent": 1,
+        "parent": 2,
         "own_node": "srfAttach",
         "parent_node": null,
         "local_position": {
@@ -2154,9 +2191,9 @@
         "control": null
       },
       {
-        "guid": "p5",
+        "guid": "p6",
         "part_id": "landinggear_1v",
-        "parent": 2,
+        "parent": 3,
         "own_node": "srfAttach",
         "parent_node": null,
         "local_position": {
@@ -2192,7 +2229,7 @@
         "control": null
       },
       {
-        "guid": "p6",
+        "guid": "p7",
         "part_id": "landinggear_0v_steerable",
         "parent": 0,
         "own_node": "srfAttach",
