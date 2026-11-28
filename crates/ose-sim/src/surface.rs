@@ -1338,10 +1338,10 @@ mod tests {
     }
     #[test]
     fn suspension_damps_compression_and_cannot_pull_on_ground() {
-        let spring = suspension_force(0.5, 0.0, 1.0, 2.0, 10.0, 0.02);
+        let spring = suspension_force(0.5, 0.0, 1.0, 0.5, 2.0, 10.0, 0.02);
         assert!(spring > 0.0 && spring < 20.0);
-        assert!(suspension_force(0.5, -2.0, 1.0, 2.0, 10.0, 0.02) > spring);
-        assert_eq!(suspension_force(0.5, 100.0, 1.0, 2.0, 10.0, 0.02), 0.0);
-        assert_eq!(suspension_force(0.0, -10.0, 1.0, 2.0, 10.0, 0.02), 0.0);
+        assert!(suspension_force(0.5, -2.0, 1.0, 0.5, 2.0, 10.0, 0.02) > spring);
+        assert_eq!(suspension_force(0.5, 100.0, 1.0, 0.5, 2.0, 10.0, 0.02), 0.0);
+        assert_eq!(suspension_force(0.0, -10.0, 1.0, 0.5, 2.0, 10.0, 0.02), 0.0);
     }
 }
