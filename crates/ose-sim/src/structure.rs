@@ -1415,10 +1415,7 @@ impl Structure {
                     def_of(i)
                         .and_then(|d| d.engines.first())
                         .filter(|e| e.air_breathing)
-                        .map(|e| crate::flight::Jet {
-                            vel_curve: e.vel_curve.clone(),
-                            atm_curve: e.atm_curve.clone(),
-                        })
+                        .map(crate::flight::Jet::of)
                 })
                 .collect(),
             rcs_defs: (0..n)
@@ -2117,10 +2114,7 @@ impl Structure {
         self.engine_response[i] = m.response;
         self.engine_mixture[i] = Some(m.propellant_mixture.clone());
         self.engine_nozzles[i] = m.thrust_transforms.clone();
-        self.engine_jet[i] = m.air_breathing.then(|| crate::flight::Jet {
-            vel_curve: m.vel_curve.clone(),
-            atm_curve: m.atm_curve.clone(),
-        });
+        self.engine_jet[i] = m.air_breathing.then(|| crate::flight::Jet::of(&m));
     }
 
     /// Mode switches under way count down; a finished one takes up its mode.
@@ -10579,6 +10573,8 @@ mod tests {
         s.engine_jet[pair[0]] = Some(crate::flight::Jet {
             vel_curve: None,
             atm_curve: None,
+            flow_mult_cap: None,
+            flow_mult_cap_sharpness: 2.0,
         });
         s.intake_area_m2[s.root] = 1.0;
         let vacuum = s.engine_demands(0, 1.0, Default::default());
@@ -10857,6 +10853,8 @@ mod tests {
                     s.engine_jet[engine] = Some(crate::flight::Jet {
                         vel_curve: None,
                         atm_curve: None,
+                        flow_mult_cap: None,
+                        flow_mult_cap_sharpness: 2.0,
                     });
                     s.intake_area_m2[s.root] = 1.0;
                 }

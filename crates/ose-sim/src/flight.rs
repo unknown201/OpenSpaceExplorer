@@ -487,16 +487,37 @@ pub struct Powered {
 /// evaluates it at `atmDensity * 0.8163265306122448` (1 / 1.225 kg/m^3).
 pub const JET_DENSITY_SCALE: f64 = 0.816_326_530_612_244_8;
 
-/// How a jet's thrust follows the flight: against Mach and against air density.
+/// How a jet's thrust follows the flight: against Mach and against air density, softly capped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Jet {
     pub vel_curve: Option<Curve>,
     pub atm_curve: Option<Curve>,
+    /// `flowMultCap` and `flowMultCapSharpness` (`ose_data::EngineMode`); `None`: uncapped.
+    #[serde(default)]
+    pub flow_mult_cap: Option<f64>,
+    #[serde(default = "two")]
+    pub flow_mult_cap_sharpness: f64,
+}
+
+fn two() -> f64 {
+    2.0
 }
 
 impl Jet {
-    /// Share of rated thrust at `mach` in air of `density` (kg/m^3), the original's `FlowMultiplier`;
-    /// nothing without oxygen or intakes.
+    /// The jet curves of an air-breathing engine mode.
+    pub fn of(mode: &ose_data::EngineMode) -> Jet {
+        Jet {
+            vel_curve: mode.vel_curve.clone(),
+            atm_curve: mode.atm_curve.clone(),
+            flow_mult_cap: mode.flow_mult_cap,
+            flow_mult_cap_sharpness: mode.flow_mult_cap_sharpness,
+        }
+    }
+
+    /// Share of rated thrust at `mach` in air of `density` (kg/m^3), the original's `FlowMultiplier`
+    /// (`PartComponentModule_Engine.ModifyFlow`): Mach curve times density curve, and past `flowMultCap`
+    /// only `cap + excess / (sharpness + excess / cap)`, so a RAPIER near Mach 3.7 gets 4.4x its rated flow
+    /// rather than the curves' 8.5x. Nothing without oxygen or intakes.
     pub fn factor(&self, mach: f64, density: f64, oxygen: bool, intakes: bool) -> f64 {
         if !oxygen || !intakes || density <= 0.0 {
             return 0.0;
@@ -511,7 +532,14 @@ impl Jet {
             .as_ref()
             .map(|c| c.evaluate(density * JET_DENSITY_SCALE))
             .unwrap_or(1.0);
-        (v * a).max(0.0)
+        let mut flow = v * a;
+        if let Some(cap) = self.flow_mult_cap.filter(|c| *c > 0.0) {
+            if flow > cap {
+                let excess = flow - cap;
+                flow = cap + excess / (self.flow_mult_cap_sharpness + excess / cap);
+            }
+        }
+        flow.max(0.0)
     }
 }
 
@@ -3273,6 +3301,51 @@ mod tests {
             rotating_frame_error(&still, DVec3::ZERO, at(1_000.0), east * 1000.0),
             DVec3::ZERO
         );
+    }
+
+    /// `PartComponentModule_Engine.ModifyFlow` soft-caps the jet curves' flow multiplier at the mode's
+    /// `flowMultCap`: the stock RAPIER's curves give 8.5x near Mach 3.7 at sea-level density, KSP2 4.43x.
+    #[test]
+    fn jet_flow_is_soft_capped_at_the_modes_flow_mult_cap() {
+        let parts: Vec<ose_data::PartDef> =
+            serde_json::from_str(include_str!("../../../assets/own/parts-catalog.json")).unwrap();
+        let mode = |part: &str, id: &str| {
+            parts
+                .iter()
+                .find(|p| p.id == part)
+                .and_then(|p| p.engines.iter().find(|e| e.id == id))
+                .cloned()
+                .unwrap()
+        };
+        let rapier = mode("engine_1v_methane-methalox_rapier", "Air Breathing");
+        assert_eq!(rapier.flow_mult_cap, Some(3.0));
+        let jet = Jet::of(&rapier);
+        let sea = 1.0 / JET_DENSITY_SCALE;
+        let raw = Jet {
+            flow_mult_cap: None,
+            ..jet.clone()
+        }
+        .factor(3.7, sea, true, true);
+        assert!(raw > 8.0, "{raw}");
+        let excess = raw - 3.0;
+        let want = 3.0 + excess / (2.0 + excess / 3.0);
+        assert!((jet.factor(3.7, sea, true, true) - want).abs() < 1e-12);
+        // below the cap nothing changes; uncapped modes (the Panther's Dry) keep the curves' value
+        assert_eq!(jet.factor(0.0, sea, true, true), raw_at(&jet, 0.0, sea));
+        let dry = mode("engine_1v_turbofan_methane_panther", "Dry");
+        assert_eq!(dry.flow_mult_cap, None);
+        let wheesley = Jet::of(&mode("engine_1v_turbofan_methane_wheesley", "Cruise"));
+        for m in [0.0, 0.3, 0.6, 0.9] {
+            assert!(wheesley.factor(m, sea, true, true) <= 1.0 + 1e-12);
+        }
+    }
+
+    fn raw_at(jet: &Jet, mach: f64, density: f64) -> f64 {
+        Jet {
+            flow_mult_cap: None,
+            ..jet.clone()
+        }
+        .factor(mach, density, true, true)
     }
 
     fn kerbin() -> Body {
