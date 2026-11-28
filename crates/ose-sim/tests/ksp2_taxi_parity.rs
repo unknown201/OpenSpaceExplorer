@@ -201,3 +201,42 @@ fn the_jets_weight_rests_on_its_wheels_as_in_ksp2() {
     assert!((nose - ksp2_nose).abs() < 0.01, "nose {nose:.3}");
     assert!((mains[0] - mains[1]).abs() < 0.01);
 }
+
+/// Set down from just above the runway, level, the jet comes to rest on its wheels' springs as KSP2's does:
+/// nose down 2.7 degrees (strike taxi, settled with the brakes on), its springs carrying it as they do at rest.
+/// Open (audit SC-2 step 1): in the flight step its wheels still meet the runway on their gear boxes, not at
+/// KSP2's wheel colliders, and it rests at -1.24 degrees (and never settles to `landed`).
+#[test]
+#[ignore]
+fn the_jet_set_down_on_its_springs_rests_as_in_ksp2() {
+    let (mut u, v, _) = on_runway();
+    u.set_drive(v, 0.0, 0.0, true);
+    for _ in 0..(2 * TICKS_PER_SECOND) {
+        u.step();
+    }
+    let mut p = u.powered(v).unwrap().clone();
+    let up = p.r.normalized();
+    // lifted half a metre and let go, level
+    p.landed = false;
+    p.r = p.r + up * 0.5;
+    let flat = (p.facing - up * p.facing.dot(up)).normalized();
+    p.facing = flat;
+    u.set_powered(v, p);
+    let mut landed_at = None;
+    for i in 0..(10 * TICKS_PER_SECOND) {
+        u.step();
+        let p = u.powered(v).unwrap();
+        assert!(!p.crashed, "{p:?}");
+        if p.landed && landed_at.is_none() {
+            landed_at = Some(i);
+        }
+    }
+    let p = u.powered(v).unwrap();
+    let pitch = p.facing.dot(p.r.normalized()).asin().to_degrees();
+    println!(
+        "set down: landed after {:?} ticks, rests at {pitch:.2} deg (KSP2 -2.7)",
+        landed_at
+    );
+    assert!(p.landed);
+    assert!((pitch + 2.7).abs() < 1.0, "rests at {pitch:.2} deg");
+}
