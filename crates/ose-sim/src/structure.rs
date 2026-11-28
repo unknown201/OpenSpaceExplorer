@@ -3265,9 +3265,14 @@ impl Structure {
                 let gear = mains
                     .iter()
                     .map(|(i, qs)| {
-                        let travel = self.gear_defs[*i]
-                            .as_ref()
-                            .map_or(0.0, |g| g.suspension_m.max(0.0));
+                        // a wheel pivots on its rim pushed in as at rest; a gear box fully compressed
+                        let travel = if self.is_wheel(*i) {
+                            self.rest_sag_m(*i)
+                        } else {
+                            self.gear_defs[*i]
+                                .as_ref()
+                                .map_or(0.0, |g| g.suspension_m.max(0.0))
+                        };
                         deepest(qs, t, travel)
                     })
                     .fold(f64::NEG_INFINITY, f64::max);
