@@ -42,3 +42,17 @@ Each step keeps the current KSP2 tests green and adds the trace it is held to.
 The cost of step 3 is performance: a parked craft must sleep, or every craft on the ground pays for a
 contact solve each tick. PhysX's sleep thresholds (`PhysicsSettings`, read live by the pilot's `settings`
 scenario) are the rule to copy.
+
+## Step 1 so far (2026-11-28)
+
+- Done (branch `fix/wheel-springs-in-flight`): the flight contact solver's gear springs carry each wheel's
+  resting share at KSP2's sag (`flight::static_sag`) instead of 2 g at full travel under an even share.
+- Tried and backed out: standing the wheels on a sphere at `wheel-colliders.json`'s position (the
+  `WheelCollider` transform), hung a full `suspension_m` along the part's -Y. The stock jet then rests at
+  -1.80 deg in both the drive and the flight step (KSP2 -2.7), its tail strikes at 13.2 deg (KSP2 18.0) and its
+  brakes stop holding (the drive's wheels no longer count as on the runway). The geometry the drive uses
+  today (the gear's extended box) happens to give KSP2's rest and tail-strike angles; the wheel collider
+  needs KSP2's own numbers before it can replace it.
+- Next capture: a pilot dump of each gear's `WheelCollider` on the stock jet at rest (world centre, radius,
+  `suspensionDistance`, `suspensionSpring.targetPosition`, `springRate`, `damperRate`, the collider's up
+  axis, and `wheelState[0].contactDepth`). With it the wheel contact can be placed as KSP2 places it.
