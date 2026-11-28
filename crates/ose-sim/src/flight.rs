@@ -761,12 +761,12 @@ pub const GROUND_ROTATE_MIN_MPS: f64 = 20.0;
 
 /// The share of its travel a wheel's suspension is pushed in under the craft at rest. KSP2's automatic
 /// spring (`Module_WheelSuspension.SuspensionSpringUpdate`) is sized for the load each wheel carries; on the
-/// stock jet (strike taxi -geo) the nose leg stood 0.018 m into its 0.09 and the Mk1 mains 0.065 into
-/// their 0.12.
+/// stock jet at rest (strike taxi -geo, `taxi-wheels.csv`) the nose wheel hangs 0.019 m of its 0.09 below its
+/// collider and the Mk1 mains 0.066 of their 0.12: pushed in 0.071 and 0.054.
 pub fn static_sag(part_id: &str) -> f64 {
     match part_id {
-        "landinggear_0v_steerable" => 0.2,
-        _ => 0.54,
+        "landinggear_0v_steerable" => 0.784,
+        _ => 0.45,
     }
 }
 

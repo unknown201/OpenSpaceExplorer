@@ -5186,8 +5186,8 @@ mod tests {
                 assert_eq!(part, other);
                 assert!(
                     // a surface built not to answer this axis (the jet's wings ignore yaw) holds still: within a
-                    // fraction of a degree, as the jet sits nose down on its springs and its yaw axis leans
-                    angle.abs() < 0.25_f64.to_radians() || angle * reversed < 0.0,
+                    // half a degree, as the jet sits nose down on its springs and its yaw axis leans
+                    angle.abs() < 0.5_f64.to_radians() || angle * reversed < 0.0,
                     "{what}: reversing the key reverses deflection: {d:?} vs {opposite:?}"
                 );
             }
