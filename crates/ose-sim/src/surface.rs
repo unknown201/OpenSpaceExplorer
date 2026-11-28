@@ -191,19 +191,22 @@ pub fn inverse_effective_mass(
 pub const LEG_FRICTION_LIMIT: f64 = 1.0;
 pub const LEG_FRICTION_ADHERENT_MPS: f64 = 0.1;
 
-/// Implicit spring/damper force. Travel and supported mass set a provisional 2g-at-full-travel spring.
+/// Implicit spring/damper force, critically damped: a spring that carries `mass` pushed in `sag` of its
+/// `travel` (KSP2's automatic spring, `Module_WheelSuspension.SuspensionSpringUpdate`, is sized from the
+/// mass each wheel carries).
 pub fn suspension_force(
     compression: f64,
     speed: f64,
     travel: f64,
+    sag: f64,
     mass: f64,
     gravity: f64,
     dt: f64,
 ) -> f64 {
-    if compression <= 0.0 || travel <= 0.0 || mass <= 0.0 {
+    if compression <= 0.0 || travel <= 0.0 || sag <= 0.0 || mass <= 0.0 {
         return 0.0;
     }
-    let k = 2.0 * mass * gravity.max(0.1) / travel;
+    let k = mass * gravity.max(0.1) / sag;
     let c = 2.0 * (k * mass).sqrt();
     ((k * compression.min(travel) - c * speed) / (1.0 + c * dt / mass + k * dt * dt / mass))
         .max(0.0)
@@ -245,6 +248,30 @@ impl Structure {
         let up = p.r.normalized();
         let gravity = body.mu / p.r.length_squared();
         let omega = p.angvel + p.facing * p.roll_rate;
+        // each wheel's share of the craft where it rests (`Drive::load_shares`, no acceleration), in the
+        // order the drive lists its wheels
+        let rest_shares = {
+            let mut d = p.drive.clone();
+            d.acceleration_mps2 = [0.0, 0.0];
+            d.pitch_rad = d.rest_pitch_rad;
+            d.load_shares(p.mass_t, gravity)
+        };
+        let drive_wheels: Vec<usize> = (0..self.rigid.len())
+            .filter(|&i| {
+                self.rigid.present[i]
+                    && self.gear_out[i]
+                    && self.gear_defs[i]
+                        .as_ref()
+                        .is_some_and(|g| !g.leg && g.radius_m > 0.0)
+            })
+            .collect();
+        let wheel_share = |i: usize| {
+            (drive_wheels.len() == rest_shares.len())
+                .then(|| drive_wheels.iter().position(|&k| k == i))
+                .flatten()
+                .map(|k| rest_shares[k])
+                .filter(|s| *s > 0.0)
+        };
         let gear_count = (0..self.rigid.len())
             .filter(|&i| {
                 self.rigid.present[i]
@@ -412,11 +439,21 @@ impl Structure {
                         (solid_radius(body, terrain, foot, ut) - foot.length()).max(0.0);
                     self.suspension_compression_m[i] = compression.min(gear.suspension_m);
                     let speed = (p.v + omega.cross(arm) - spin(body).cross(foot)).dot(n);
+                    // a wheel's spring carries its share of the craft where it rests, pushed in as far as
+                    // KSP2's sits (`flight::static_sag`); a leg's settles at half its travel under an even share
+                    let (sprung, sag) = match (gear.leg, wheel_share(i)) {
+                        (false, Some(share)) => (
+                            share,
+                            gear.suspension_m * crate::flight::static_sag(&self.part_ids[i]),
+                        ),
+                        _ => (mass.mass_t / gear_count as f64, 0.5 * gear.suspension_m),
+                    };
                     let force = n * suspension_force(
                         compression,
                         speed,
                         gear.suspension_m,
-                        mass.mass_t / gear_count as f64,
+                        sag,
+                        sprung,
                         gravity,
                         dt,
                     );
