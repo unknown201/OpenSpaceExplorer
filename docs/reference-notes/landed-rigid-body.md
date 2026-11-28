@@ -56,3 +56,16 @@ scenario) are the rule to copy.
 - Next capture: a pilot dump of each gear's `WheelCollider` on the stock jet at rest (world centre, radius,
   `suspensionDistance`, `suspensionSpring.targetPosition`, `springRate`, `damperRate`, the collider's up
   axis, and `wheelState[0].contactDepth`). With it the wheel contact can be placed as KSP2 places it.
+
+### Part 2 attempt (branch `fix/wheel-collider-contacts`, WIP)
+
+- KSP2's wheel geometry is already captured (strike taxi -geo): `colliders.csv` gives each `WheelCollider`'s
+  `center` above its `wheelCol` transform (nose 0.0675 m, Mk1 main 0.12) and its radius and suspension;
+  `taxi-wheels.csv` `travel_m` is how far the wheel hangs below that centre (nose 0.019 of 0.09, mains 0.066
+  of 0.12), so the springs are pushed in 0.78 and 0.45 of their travel (#230 corrects `static_sag`).
+- With the wheels as spheres about that hub, the jet set down in flight settles where the drive rests it
+  (-2.09 deg; KSP2 -2.7). KSP2's own contacts lie on a line 2.25 deg nose down in its frame, as OSE's do,
+  so the last 0.5 deg is not in the wheel geometry: suspects are the frame KSP2's pitch is read in and the
+  brakes' load on the springs.
+- Open: the tail strike comes at 11.3 deg (KSP2 18.0) once the mains pivot on their wheels instead of their
+  boxes, and the editor planes rest 0.5 deg nose down (KSP2 1.4). The gear box gave both by accident.
