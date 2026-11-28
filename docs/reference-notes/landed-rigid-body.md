@@ -69,3 +69,9 @@ scenario) are the rule to copy.
   brakes' load on the springs.
 - Open: the tail strike comes at 11.3 deg (KSP2 18.0) once the mains pivot on their wheels instead of their
   boxes, and the editor planes rest 0.5 deg nose down (KSP2 1.4). The gear box gave both by accident.
+- Tail strike: with the mains pivoting on their wheel rims, OSE gets 12.4 deg. The Wheesley has no collision
+  hull in `assets/own/collision-hulls.json` (the export left it out against its bounds), so it meets the
+  runway as its 1.23 m box along its whole length. KSP2 scraped it on its collider at local
+  (0, -0.416, 0.255) (strike tail run 6 `strike-contacts.csv`), 0.25 m off its axis, which with the mains'
+  wheel contacts gives 18 deg. Fix that hull first (export it, or build it from KSP2's collider), then
+  part 2 can land without leaning on the gear box.
