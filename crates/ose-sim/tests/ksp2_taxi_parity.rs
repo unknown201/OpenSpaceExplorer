@@ -242,3 +242,56 @@ fn the_jet_set_down_on_its_springs_rests_as_in_ksp2() {
     assert!(p.landed);
     assert!((pitch + 2.24).abs() < 0.3, "rests at {pitch:.2} deg");
 }
+
+/// Set down rolling at the 33.2 m/s KSP2's coast ended at, brakes on: the jet's tyres stop it in the flight
+/// step (a rolling craft's wheels at their contacts, SC-2 step 2) about as KSP2's brake phase did, 3.88 s
+/// and 76.8 m to 0.37 m/s.
+#[test]
+fn the_jet_set_down_rolling_brakes_to_a_stop_on_its_tyres() {
+    let (mut u, v, spin) = on_runway();
+    u.set_drive(v, 0.0, 0.0, true);
+    for _ in 0..(2 * TICKS_PER_SECOND) {
+        u.step();
+    }
+    // let go of the brakes (released at once), then on again as it touches down, as in KSP2's brake phase
+    u.set_drive(v, 0.0, 0.0, false);
+    u.step();
+    u.set_drive(v, 0.0, 0.0, true);
+    let mut p = u.powered(v).unwrap().clone();
+    let up = p.r.normalized();
+    let ground = DVec3::new(0.0, 0.0, spin).cross(p.r);
+    p.landed = false;
+    p.r = p.r + up * 0.05;
+    p.v = ground + (p.facing - up * p.facing.dot(up)).normalized() * 33.2;
+    // its wheels rolling with it, as at the end of KSP2's coast
+    for w in &mut p.drive.wheels {
+        w.state.spin_rad_s = 33.2 / w.radius_m;
+        w.state.velocity_mps = [0.0, 33.2];
+    }
+    u.set_powered(v, p);
+    let mut dist = 0.0;
+    let mut t = 0.0;
+    let mut landed_at = None;
+    for i in 0..(20 * TICKS_PER_SECOND) {
+        u.step();
+        let p = u.powered(v).unwrap();
+        assert!(!p.crashed, "{p:?}");
+        let speed = (p.v - DVec3::new(0.0, 0.0, spin).cross(p.r)).length();
+        if p.landed && landed_at.is_none() {
+            landed_at = Some((i, speed));
+        }
+        let speed = if p.landed {
+            p.drive.speed_mps.abs()
+        } else {
+            speed
+        };
+        dist += speed * DT;
+        t += DT;
+        if speed <= 0.37 {
+            break;
+        }
+    }
+    println!("braked from 33.2 m/s in {t:.2} s over {dist:.1} m (KSP2 3.88 s, 76.8 m); latched landed at {landed_at:?}");
+    assert!((t - 3.88).abs() < 0.12 * 3.88, "{t:.2} s");
+    assert!((dist - 76.8).abs() < 0.12 * 76.8, "{dist:.1} m");
+}

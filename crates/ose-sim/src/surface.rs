@@ -483,6 +483,40 @@ impl Structure {
                     } else {
                         DVec3::ZERO
                     };
+                    // a wheel's tyre in the flight step (on the ground the drive runs it): the same tyre
+                    // (`DriveWheel::tyre_step`) at its own contact, under the load its spring carries
+                    let k = drive_wheels.iter().position(|&k| k == i);
+                    let grip = match k {
+                        Some(k)
+                            if !gear.leg
+                                && !p.landed
+                                && load > 0.0
+                                && drive_wheels.len() == p.drive.wheels.len() =>
+                        {
+                            let up = n;
+                            let ahead = p.facing - up * p.facing.dot(up);
+                            let ahead = if ahead.length() > 1e-6 {
+                                ahead.normalized()
+                            } else {
+                                p.drive.direction(foot)
+                            };
+                            let right = ahead.cross(up).normalized();
+                            let ground = crate::wheels::TyreGround {
+                                throttle: p.drive.throttle.clamp(-1.0, 1.0)
+                                    * p.drive.powered.clamp(0.0, 1.0),
+                                steer: p.drive.steer,
+                                brakes: p.drive.brakes,
+                                g: gravity,
+                                gee: gravity / ose_data::G0,
+                                slope_acc: [0.0, 0.0],
+                            };
+                            let vb = [foot_v.dot(ahead), foot_v.dot(right)];
+                            let (f, _) =
+                                p.drive.wheels[k].tyre_step(&ground, vb, load / gravity, dt);
+                            ahead * f[0] + right * f[1]
+                        }
+                        _ => grip,
+                    };
                     if compression > 0.0 {
                         p.ground_contact = true;
                     }
