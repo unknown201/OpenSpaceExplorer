@@ -75,3 +75,18 @@ scenario) are the rule to copy.
   (0, -0.416, 0.255) (strike tail run 6 `strike-contacts.csv`), 0.25 m off its axis, which with the mains'
   wheel contacts gives 18 deg. Fix that hull first (export it, or build it from KSP2's collider), then
   part 2 can land without leaning on the gear box.
+
+## Step 1 done (PR #232); step 2 design
+
+Step 1 landed: wheels with a captured KSP2 collider meet the ground on it, the Wheesley has its hull, and the
+stock jet's rest, tail strike and set-down agree with KSP2 (KSP2's runway falls ~0.45 deg along heading 90).
+
+Step 2 splits `Drive::frame` (`wheels.rs`) in two:
+- `Wheel::tyre(state, contact_velocity: [fwd, side], load_kn, inputs, h) -> ([fwd, side] kN, spin)`: the
+  VehiclePhysics part as it is today (motor, brake, steering slew, slip, Linear friction curve, adherent
+  hold, `TireForceSharpness` smoothing), per wheel, from that wheel's own contact velocity and spring load;
+- the integration (speed, lateral speed, yaw rate) moves to the caller.
+The drive keeps calling it with the velocities it integrates (no behaviour change; `ksp2_taxi_parity`,
+the rover runs and `editor_planes` hold it), and `surface::configure_surface` calls it for each wheel in
+contact with the contact patch's velocity and the spring force from step 1, pushing the result into
+`environment_force_kn`/`environment_torque_knm` at the patch. With step 3 the drive's integration goes.
