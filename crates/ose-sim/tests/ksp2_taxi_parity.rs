@@ -161,8 +161,11 @@ fn the_jet_speeds_up_coasts_brakes_and_turns_on_the_runway_as_in_ksp2() {
 
 #[test]
 fn the_jet_stands_nose_down_on_its_gear_and_rotates_until_its_engine_meets_the_runway_as_in_ksp2() {
-    // KSP2 (strike taxi, settled with the brakes on): 2.7° nose down, its nose leg compressed 0.018 m of
-    // 0.09 and its mains 0.065 of 0.12; strike tail run 6: the Wheesley scraped at 18.0° nose up
+    // KSP2 (strike taxi -geo, settled with the brakes on): its three wheels' contacts lie on a line 2.24 deg
+    // nose down in its own frame; it reads 2.7 deg against the horizon because Runway_1 falls about half a
+    // degree along heading 90 (the planes' traces lose 0.45 m of height over their first 60 m). The nose wheel
+    // hangs 0.019 m of its 0.09 below its collider and the mains 0.066 of 0.12. Strike tail run 6: the
+    // Wheesley scraped at 18.0 deg nose up.
     let (mut u, v, _) = on_runway();
     u.set_drive(v, 0.0, 0.0, true);
     for _ in 0..(5 * TICKS_PER_SECOND) {
@@ -172,8 +175,10 @@ fn the_jet_stands_nose_down_on_its_gear_and_rotates_until_its_engine_meets_the_r
     let up = p.r.normalized();
     let pitch = p.facing.dot(up).asin().to_degrees();
     let top = p.drive.max_pitch_rad.to_degrees();
-    println!("rests at {pitch:.2} deg (KSP2 -2.7), rotates to {top:.1} deg (KSP2 18.0)");
-    assert!((pitch + 2.7).abs() < 0.6, "rests at {pitch:.2} deg");
+    println!(
+        "rests at {pitch:.2} deg (KSP2 -2.24 on its runway), rotates to {top:.1} deg (KSP2 18.0)"
+    );
+    assert!((pitch + 2.24).abs() < 0.3, "rests at {pitch:.2} deg");
     assert!((top - 18.0).abs() < 1.0, "rotates to {top:.1} deg");
     assert!(p.landed && !p.crashed);
 }
@@ -202,12 +207,9 @@ fn the_jets_weight_rests_on_its_wheels_as_in_ksp2() {
     assert!((mains[0] - mains[1]).abs() < 0.01);
 }
 
-/// Set down from just above the runway, level, the jet comes to rest on its wheels' springs as KSP2's does:
-/// nose down 2.7 degrees (strike taxi, settled with the brakes on), its springs carrying it as they do at rest.
-/// Open (audit SC-2 step 1): in the flight step its wheels still meet the runway on their gear boxes, not at
-/// KSP2's wheel colliders, and it rests at -1.24 degrees (and never settles to `landed`).
+/// Set down from just above the runway, level, the jet settles on its wheels' springs where it rests on the
+/// runway: nose down 2.24 degrees on KSP2's runway (strike taxi -geo, see above), and it comes to rest.
 #[test]
-#[ignore]
 fn the_jet_set_down_on_its_springs_rests_as_in_ksp2() {
     let (mut u, v, _) = on_runway();
     u.set_drive(v, 0.0, 0.0, true);
@@ -234,9 +236,9 @@ fn the_jet_set_down_on_its_springs_rests_as_in_ksp2() {
     let p = u.powered(v).unwrap();
     let pitch = p.facing.dot(p.r.normalized()).asin().to_degrees();
     println!(
-        "set down: landed after {:?} ticks, rests at {pitch:.2} deg (KSP2 -2.7)",
+        "set down: landed after {:?} ticks, rests at {pitch:.2} deg (KSP2 -2.24)",
         landed_at
     );
     assert!(p.landed);
-    assert!((pitch + 2.7).abs() < 1.0, "rests at {pitch:.2} deg");
+    assert!((pitch + 2.24).abs() < 0.3, "rests at {pitch:.2} deg");
 }

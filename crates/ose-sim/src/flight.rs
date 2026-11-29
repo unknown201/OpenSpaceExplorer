@@ -794,6 +794,17 @@ pub const GROUND_ROTATE_MIN_MPS: f64 = 20.0;
 /// spring (`Module_WheelSuspension.SuspensionSpringUpdate`) is sized for the load each wheel carries; on the
 /// stock jet at rest (strike taxi -geo, `taxi-wheels.csv`) the nose wheel hangs 0.019 m of its 0.09 below its
 /// collider and the Mk1 mains 0.066 of their 0.12: pushed in 0.071 and 0.054.
+/// How far above its `wheelCol` transform a wheel's `WheelCollider` sits (its `center`, along the part's +Y),
+/// m: strike taxi -geo `colliders.csv` for the two gears the stock jet carries. Wheels not captured yet
+/// (`None`) keep standing on their part's box.
+pub fn wheel_collider_centre(part_id: &str) -> Option<f64> {
+    match part_id {
+        "landinggear_0v_steerable" => Some(0.0675),
+        "landinggear_1v" => Some(0.12),
+        _ => None,
+    }
+}
+
 pub fn static_sag(part_id: &str) -> f64 {
     match part_id {
         "landinggear_0v_steerable" => 0.784,

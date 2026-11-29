@@ -52,7 +52,7 @@ fn the_jet_scrapes_its_engine_on_the_runway_at_ksp2s_rotation_angle() {
     // KSP2's Stock04_Jet, rotated hard on its main gear as it slowed (strike tail run 6), first touched the
     // runway with its Wheesley's collider at 18.0 degrees nose up, the mains loaded: a scrape at 33.8 m/s along
     // the ground that broke the engine (tolerance 10). Ours: the angle at which the engine's hull comes down to
-    // the main gear's lowest point, with the suspension fully compressed.
+    // the main wheels' rims, pushed in as at rest.
     let (defs, res) = data();
     let v: serde_json::Value = serde_json::from_str(include_str!(
         "../../../tools/ksp2-parity-pilot/craft-jet.json"
@@ -64,7 +64,7 @@ fn the_jet_scrapes_its_engine_on_the_runway_at_ksp2s_rotation_angle() {
     let find = |id: &'static str| (0..parts.len()).filter(move |&i| parts[i].part_id == id);
     let mains: Vec<usize> = find("landinggear_1v").collect();
     let engine = find("engine_1v_turbofan_methane_wheesley").next().unwrap();
-    let travel = st.gear_defs[mains[0]].as_ref().unwrap().suspension_m;
+    let travel = st.rest_sag_m(mains[0]);
     // the craft's nose is -z and its gear hangs down -y; nose up by `deg`, the tail swings down
     let lowest = |i: usize, deg: f64| {
         let t = f64::to_radians(deg);
