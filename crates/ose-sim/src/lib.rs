@@ -5327,7 +5327,7 @@ mod tests {
             u.step();
             let (speed, landed) = {
                 let p = u.powered(v).unwrap();
-                (p.drive.speed_mps, p.landed)
+                (p.drive.speed_mps, p.landed || p.ground_contact)
             };
             if rotating.is_none() && speed >= 60.0 {
                 rotating = Some(i);
@@ -5830,7 +5830,7 @@ mod tests {
             u.step();
             let p = u.powered(v).unwrap();
             assert!(!p.crashed, "crashed at step {i}: {p:?}");
-            if !p.landed && lifted_at.is_none() {
+            if !p.landed && !p.ground_contact && lifted_at.is_none() {
                 lifted_at = Some((i, p.drive.speed_mps));
             }
             if lifted_at.is_some() && p.r.length() - 600_000.0 > alt0 + 100.0 {
