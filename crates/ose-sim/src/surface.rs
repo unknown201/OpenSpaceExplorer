@@ -710,7 +710,12 @@ impl Structure {
                                 brakes: p.drive.brakes,
                                 g: gravity,
                                 gee: gravity / ose_data::G0,
-                                slope_acc: [0.0, 0.0],
+                                // gravity along the ground here, which the tyres hold at a crawl
+                                slope_acc: {
+                                    let vert = p.r.normalized();
+                                    let along = (vert - up * vert.dot(up)) * -gravity;
+                                    [along.dot(ahead), along.dot(right)]
+                                },
                             };
                             let vb = [foot_v.dot(ahead), foot_v.dot(right)];
                             // bottomed out, a gear wheel still carries what its hard stop takes, on its tyre.
