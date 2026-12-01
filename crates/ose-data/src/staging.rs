@@ -413,6 +413,8 @@ mod tests {
                         air_breathing: false,
                         vel_curve: None,
                         atm_curve: None,
+                        flow_mult_cap: None,
+                        flow_mult_cap_sharpness: 2.0,
                         response: None,
                         intake_air_per_unit: 0.0,
                         flameout_bar: 0.0,
@@ -468,6 +470,7 @@ mod tests {
         res: &[(&str, f64)],
     ) -> CraftPart {
         CraftPart {
+            shroud_shields: None,
             shape: None,
             fairing: None,
             chute: None,

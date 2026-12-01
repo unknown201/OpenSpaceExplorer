@@ -326,6 +326,161 @@ impl Tyre<'_> {
     }
 }
 
+/// What a wheel's tyre works against this step: the craft's drive inputs, gravity, the body's surface
+/// gravity in standard gravities (the tyre grip and brakes, `gravityASL`) and gravity along the ground,
+/// craft axes (forward, right), m/s^2.
+pub struct TyreGround {
+    pub throttle: f64,
+    pub steer: f64,
+    pub brakes: bool,
+    pub g: f64,
+    pub gee: f64,
+    pub slope_acc: [f64; 2],
+}
+
+impl crate::flight::DriveWheel {
+    /// One wheel's step (VehiclePhysics' `Wheel` under its `KSPWheelController`): steering, motor and
+    /// brakes slewed, the tyre's substeps against its contact velocity `vb` (craft axes: forward, right,
+    /// m/s) under `share_t` of the craft, its spin updated, and its smoothed force on the craft (craft
+    /// axes, kN), with whether its brakes hold it still.
+    pub fn tyre_step(
+        &mut self,
+        ground: &TyreGround,
+        vb: [f64; 2],
+        share_t: f64,
+        h: f64,
+    ) -> ([f64; 2], bool) {
+        let d = &self.dynamics;
+        let st = &mut self.state;
+        let radius = self.radius_m.max(0.01);
+        let inertia = (0.5 * d.mass_t * radius * radius).max(MIN_WHEEL_INERTIA);
+        // steering: toward the turn centre, within a range that narrows with the wheel's speed
+        let mut delta = 0.0;
+        if self.steers {
+            let range = d
+                .steering_curve
+                .keys
+                .iter()
+                .map(|k| k.v)
+                .fold(f64::MIN, f64::max)
+                .max(0.01);
+            let speed = st.velocity_mps[1].abs();
+            let (max_angle, response) = if let Some((angle, response)) = self.steer_manual {
+                // AutoSteeringAdjust off: the angle as set and the response scaled as set, at any speed
+                (angle, d.steering_response * response)
+            } else if d.steering_curve.keys.is_empty() {
+                (range, d.steering_response * d.steering_response)
+            } else {
+                let share = if d.steering_max_angle_curve.keys.is_empty() {
+                    1.0
+                } else {
+                    d.steering_max_angle_curve.evaluate(speed).clamp(0.0, 1.0)
+                };
+                (
+                    round_cents(range * share),
+                    d.steering_response * d.steering_curve.evaluate(speed) / range,
+                )
+            };
+            let steer = if self.steer_invert {
+                -ground.steer
+            } else {
+                ground.steer
+            };
+            let input = if max_angle > 0.0 {
+                (steer_target_deg(self.at_m, steer, range) / max_angle).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            st.steer = move_towards(st.steer, input, response.max(0.0) * h);
+            delta = (st.steer * max_angle).to_radians();
+        }
+        let (sd, cd) = delta.sin_cos();
+        let ahead = [cd, sd];
+        let side = [-sd, cd];
+        // the contact's velocity in wheel (sideways, forward) axes
+        let vx = vb[0] * side[0] + vb[1] * side[1];
+        let vy = vb[0] * ahead[0] + vb[1] * ahead[1];
+        let speed = (vx * vx + vy * vy).sqrt();
+        // motor: the curve at the rim speed, scaled by the slewed input and the charge delivered
+        let mut drive_torque = 0.0;
+        if let Some(curve) = &self.torque_knm {
+            let slip = (st.spin_rad_s * radius - vy) * h;
+            let input =
+                (ground.throttle * (1.0 - (slip * d.traction_control).abs())).clamp(-1.0, 1.0);
+            st.drive = move_towards(st.drive, input, d.drive_response.max(0.0) * h);
+            let max = round_cents(curve.evaluate((st.spin_rad_s * radius).abs()).max(0.0));
+            drive_torque = st.drive * max;
+        }
+        // brakes: slewed in, released at once; fully on they hold the wheel
+        let mut brake_torque = 0.0;
+        if self.brake_knm > 0.0 {
+            let input = if ground.brakes {
+                (1.0 + (ground.gee - 1.0) * st.spin_rad_s.abs().clamp(0.0, 1.0)).min(1.0)
+            } else {
+                0.0
+            };
+            let response = if input != 0.0 {
+                d.brake_response
+            } else {
+                100.0
+            };
+            st.brake = move_towards(st.brake, input, response.max(0.0) * h);
+            brake_torque = if st.brake >= 1.0 {
+                st.brake * MAX_BRAKE_TORQUE_REST
+            } else {
+                st.brake * self.brake_knm
+            };
+        } else {
+            st.brake = 0.0;
+        }
+        let load = (share_t * ground.g).max(d.min_downforce_kn);
+        let friction = Friction::new(d, ground.gee);
+        // VehicleBase.CalculateLocalFrame: the impulse that would stop the contact (half of it per step
+        // up to the adherent speed), plus the hold against the slope at a crawl
+        let ratio = if speed <= MAX_ADHERENT_SPEED {
+            ADHERENT_IMPULSE_RATIO
+        } else if speed >= MAX_ADHERENT_SPEED * 1.1 {
+            1.0
+        } else {
+            ADHERENT_IMPULSE_RATIO
+                + (1.0 - ADHERENT_IMPULSE_RATIO) * (speed - MAX_ADHERENT_SPEED)
+                    / (0.1 * MAX_ADHERENT_SPEED)
+        };
+        let crawl = ((1.0 - speed * speed) / 0.75).clamp(0.0, 1.0);
+        let external = [
+            -ratio * share_t * vx / h
+                - (ground.slope_acc[0] * side[0] + ground.slope_acc[1] * side[1]) * share_t * crawl,
+            -ratio * share_t * vy / h
+                - (ground.slope_acc[0] * ahead[0] + ground.slope_acc[1] * ahead[1])
+                    * share_t
+                    * crawl,
+        ];
+        let tyre = Tyre {
+            friction: &friction,
+            load,
+            radius,
+            inertia,
+            velocity: [vx, vy],
+            external,
+        };
+        let (sum, spin) = tyre.frame(st.spin_rad_s, drive_torque, brake_torque, h);
+        st.spin_rad_s = spin;
+        let locked = brake_torque > 0.0 && spin.abs() < REST_SPEED_MPS / radius;
+
+        // VehicleBase.ApplyTireForce smooths what reaches the craft
+        let k = (TIRE_FORCE_SHARPNESS * h).clamp(0.0, 1.0);
+        for (j, f) in sum.iter().enumerate() {
+            st.tire_force_kn[j] += (f - st.tire_force_kn[j]) * k;
+        }
+        st.velocity_mps = [vx, vy];
+        let [tx, ty] = st.tire_force_kn;
+        (
+            [ahead[0] * ty + side[0] * tx, ahead[1] * ty + side[1] * tx],
+            locked,
+        )
+    }
+}
+
 impl Drive {
     /// One step on the ground for a vessel of `mass_t` under gravity `g` on a body whose surface gravity
     /// is `gee` standard gravities (`gravityASL`, which sets the tyre grip and the brakes): gravity along
@@ -383,8 +538,8 @@ impl Drive {
     /// The mass each wheel carries, t: the craft's weight over its wheels with no net moment about the
     /// centre of mass, the least-squares split for three or more wheels, shifted toward the outside of a
     /// turn and the back under acceleration by `cg_height_m` (Σ N·x = -m·a_x·h, Σ N·y = -m·a_y·h). A wheel
-    /// that would lift carries nothing.
-    fn load_shares(&self, mass_t: f64, g: f64) -> Vec<f64> {
+    /// that would lift carries nothing. Pitched nose up or down, the centre of mass leans over the wheels.
+    pub fn load_shares(&self, mass_t: f64, g: f64) -> Vec<f64> {
         let n = self.wheels.len();
         let even = vec![mass_t / n.max(1) as f64; n];
         if n < 2 || g <= 0.0 {
@@ -398,10 +553,13 @@ impl Drive {
         ];
         // rows: 1, x, y; minimum-norm solution m = Aᵀ (A Aᵀ)⁻¹ b, with a little regularisation for wheels
         // in a line (no lateral or longitudinal moment arm)
+        // a craft standing nose down has its centre of mass, high over the wheels, that much further forward
+        // over them (KSP2's jet at 2.7°: 14.5% of its weight on the nose wheel, where level it would be 12.5%)
+        let lean = self.cg_height_m * self.pitch_rad.sin();
         let rows: Vec<[f64; 3]> = self
             .wheels
             .iter()
-            .map(|w| [1.0, w.at_m[0], w.at_m[1]])
+            .map(|w| [1.0, w.at_m[0] + lean, w.at_m[1]])
             .collect();
         let mut m = [[0.0; 3]; 3];
         for row in &rows {
@@ -464,123 +622,20 @@ impl Drive {
         let mut force = [0.0, 0.0];
         let mut torque = 0.0;
         let mut held = true;
+        let ground = TyreGround {
+            throttle,
+            steer: self.steer,
+            brakes: self.brakes,
+            g,
+            gee,
+            slope_acc,
+        };
         for (wheel, &share_t) in self.wheels.iter_mut().zip(&shares) {
-            let d = &wheel.dynamics;
-            let st = &mut wheel.state;
             let [px, py] = wheel.at_m;
-            let radius = wheel.radius_m.max(0.01);
-            let inertia = (0.5 * d.mass_t * radius * radius).max(MIN_WHEEL_INERTIA);
-            // steering: toward the turn centre, within a range that narrows with the wheel's speed
-            let mut delta = 0.0;
-            if wheel.steers {
-                let range = d
-                    .steering_curve
-                    .keys
-                    .iter()
-                    .map(|k| k.v)
-                    .fold(f64::MIN, f64::max)
-                    .max(0.01);
-                let speed = st.velocity_mps[1].abs();
-                let (max_angle, response) = if d.steering_curve.keys.is_empty() {
-                    (range, d.steering_response * d.steering_response)
-                } else {
-                    let share = if d.steering_max_angle_curve.keys.is_empty() {
-                        1.0
-                    } else {
-                        d.steering_max_angle_curve.evaluate(speed).clamp(0.0, 1.0)
-                    };
-                    (
-                        round_cents(range * share),
-                        d.steering_response * d.steering_curve.evaluate(speed) / range,
-                    )
-                };
-                let input = if max_angle > 0.0 {
-                    (steer_target_deg(wheel.at_m, self.steer, range) / max_angle).clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                };
-                st.steer = move_towards(st.steer, input, response.max(0.0) * h);
-                delta = (st.steer * max_angle).to_radians();
-            }
-            let (sd, cd) = delta.sin_cos();
-            let ahead = [cd, sd];
-            let side = [-sd, cd];
-            // the contact's velocity, craft (forward, right) then wheel (sideways, forward) axes
+            // the contact's velocity, craft axes (forward, right)
             let vb = [u - r * py, w + r * px];
-            let vx = vb[0] * side[0] + vb[1] * side[1];
-            let vy = vb[0] * ahead[0] + vb[1] * ahead[1];
-            let speed = (vx * vx + vy * vy).sqrt();
-            // motor: the curve at the rim speed, scaled by the slewed input and the charge delivered
-            let mut drive_torque = 0.0;
-            if let Some(curve) = &wheel.torque_knm {
-                let slip = (st.spin_rad_s * radius - vy) * h;
-                let input = (throttle * (1.0 - (slip * d.traction_control).abs())).clamp(-1.0, 1.0);
-                st.drive = move_towards(st.drive, input, d.drive_response.max(0.0) * h);
-                let max = round_cents(curve.evaluate((st.spin_rad_s * radius).abs()).max(0.0));
-                drive_torque = st.drive * max;
-            }
-            // brakes: slewed in, released at once; fully on they hold the wheel
-            let mut brake_torque = 0.0;
-            if wheel.brake_knm > 0.0 {
-                let input = if self.brakes {
-                    (1.0 + (gee - 1.0) * st.spin_rad_s.abs().clamp(0.0, 1.0)).min(1.0)
-                } else {
-                    0.0
-                };
-                let response = if input != 0.0 {
-                    d.brake_response
-                } else {
-                    100.0
-                };
-                st.brake = move_towards(st.brake, input, response.max(0.0) * h);
-                brake_torque = if st.brake >= 1.0 {
-                    st.brake * MAX_BRAKE_TORQUE_REST
-                } else {
-                    st.brake * wheel.brake_knm
-                };
-            } else {
-                st.brake = 0.0;
-            }
-            let load = (share_t * g).max(d.min_downforce_kn);
-            let friction = Friction::new(d, gee);
-            // VehicleBase.CalculateLocalFrame: the impulse that would stop the contact (half of it per step
-            // up to the adherent speed), plus the hold against the slope at a crawl
-            let ratio = if speed <= MAX_ADHERENT_SPEED {
-                ADHERENT_IMPULSE_RATIO
-            } else if speed >= MAX_ADHERENT_SPEED * 1.1 {
-                1.0
-            } else {
-                ADHERENT_IMPULSE_RATIO
-                    + (1.0 - ADHERENT_IMPULSE_RATIO) * (speed - MAX_ADHERENT_SPEED)
-                        / (0.1 * MAX_ADHERENT_SPEED)
-            };
-            let crawl = ((1.0 - speed * speed) / 0.75).clamp(0.0, 1.0);
-            let external = [
-                -ratio * share_t * vx / h
-                    - (slope_acc[0] * side[0] + slope_acc[1] * side[1]) * share_t * crawl,
-                -ratio * share_t * vy / h
-                    - (slope_acc[0] * ahead[0] + slope_acc[1] * ahead[1]) * share_t * crawl,
-            ];
-            let tyre = Tyre {
-                friction: &friction,
-                load,
-                radius,
-                inertia,
-                velocity: [vx, vy],
-                external,
-            };
-            let (sum, spin) = tyre.frame(st.spin_rad_s, drive_torque, brake_torque, h);
-            st.spin_rad_s = spin;
-            let locked = brake_torque > 0.0 && spin.abs() < REST_SPEED_MPS / radius;
+            let (f, locked) = wheel.tyre_step(&ground, vb, share_t, h);
             held &= locked;
-            // VehicleBase.ApplyTireForce smooths what reaches the craft
-            let k = (TIRE_FORCE_SHARPNESS * h).clamp(0.0, 1.0);
-            for (j, f) in sum.iter().enumerate() {
-                st.tire_force_kn[j] += (f - st.tire_force_kn[j]) * k;
-            }
-            st.velocity_mps = [vx, vy];
-            let [tx, ty] = st.tire_force_kn;
-            let f = [ahead[0] * ty + side[0] * tx, ahead[1] * ty + side[1] * tx];
             force[0] += f[0];
             force[1] += f[1];
             torque += px * f[1] - py * f[0];

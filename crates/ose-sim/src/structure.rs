@@ -44,6 +44,9 @@ pub struct AeroForces {
 pub struct Airflow {
     pub frame: (DVec3, DVec3, DVec3),
     pub velocity: DVec3,
+    /// The craft's velocity through space, inertial (KSP2's thermal job shadows parts along it,
+    /// `ThermalBehavior`: `OrbitalMovementVelocity`, not the airflow).
+    pub orbital_velocity: DVec3,
     /// Craft angular velocity relative to the co-rotating atmosphere, inertial rad/s.
     pub angular_velocity: DVec3,
     pub density: f64,
@@ -65,6 +68,7 @@ impl Airflow {
         Self {
             frame: crate::flight::vessel_basis(p),
             velocity: p.v - omega.cross(p.r),
+            orbital_velocity: p.v,
             angular_velocity: if p.landed {
                 DVec3::ZERO
             } else {
@@ -79,6 +83,7 @@ impl Airflow {
         Self {
             frame,
             velocity,
+            orbital_velocity: velocity,
             density,
             angular_velocity: DVec3::ZERO,
             speed_of_sound: if mach > 0.0 {
@@ -114,6 +119,10 @@ impl FaceCover {
         present[self.blocker] && self.through.is_none_or(|i| present[i])
     }
 }
+
+/// A part's drag cube with its shroud or wall on, its corners turned with it (vessel frame, from its
+/// position), and the part holding the wall up.
+type WallCube = (ose_data::DragCube, [DVec3; 8], Option<usize>);
 
 #[derive(Component)]
 pub struct Structure {
@@ -281,6 +290,8 @@ pub struct Structure {
     pub max_temp_k: Vec<f64>,
     pub thermal_mass: Vec<f64>,
     pub reentry_flux_kw: Vec<f64>,
+    /// How much of each part the airflow reached at the last heat step (`ExposedAreaProportion`), 0..1.
+    pub exposed: Vec<f64>,
     /// Heat each part takes from engine exhaust blasting it (`exhaust`), kW, as of the last step.
     pub exhaust_flux_kw: Vec<f64>,
     /// Heat each part takes from other craft's exhaust (`Universe::exhaust_on_other_vessels`), kW.
@@ -295,6 +306,10 @@ pub struct Structure {
     /// Each part's bounds as a box (centre relative to the part origin, half size), vessel frame; landing
     /// gear also folded out.
     stowed_box: Vec<(DVec3, DVec3)>,
+    /// The corners of each part's bounds turned with it (vessel frame, from its rest position): its outline
+    /// across the airflow (`ThermalOcclusionData.CreateCornerArray`), folded and folded out.
+    stowed_corners: Vec<Option<[DVec3; 8]>>,
+    extended_corners: Vec<Option<[DVec3; 8]>>,
     /// Each stack part's hull as the frustum between its bottom and top stack nodes (`None` for any other
     /// part, which keeps its box): a Mk1 pod narrows from 1.25 m at its base to 0.625 m at its top.
     hull_taper: Vec<Option<Taper>>,
@@ -329,6 +344,13 @@ pub struct Structure {
     pub fairing_panel_t: Vec<f64>,
     /// A shaped fairing's procedural drag cube (`Module_Fairing.GenerateDragCubes`).
     fairing_cube: Vec<Option<ose_data::DragCube>>,
+    /// An engine's shroud, or a tube's or engine mount's wall, while a part sits on its node
+    /// (`ose_data::engine_shroud`): the part's drag cube with the wall, its corners turned with the part
+    /// (vessel frame, from its position), and the part holding it up.
+    wall_cube: Vec<Option<WallCube>>,
+    /// Whether an engine's shroud, sealed by the part under it, takes the engine out of the airflow
+    /// (`CraftPart::shroud_shields`).
+    shroud_shields: Vec<bool>,
     pub cargo_bay: Vec<bool>,
     /// Parts whose crossfeed the pilot can switch (`PartDef::crossfeed_toggle`).
     pub crossfeed_toggle: Vec<bool>,
@@ -572,6 +594,39 @@ fn vessel_box(q: ose_data::craft::Quat, b: ose_data::PartBounds) -> (DVec3, DVec
     (to_vessel(b.center_m), half)
 }
 
+/// The cube a procedurally built part drags and is outlined with (`Data_Drag.SetDragWeightsList`): KSP2 weighs
+/// its rendered cube 1 and means to weigh the part's default cube 0 (`Module_Fairing.SetDragCubes`), but it
+/// asks for that cube by the name "Default" and most parts' default cube has none. Those keep their weight of 1,
+/// so the part counts as the mean of the two (KSP2's K2 Poodle takes the heat of half its shroud, side on).
+fn with_base_cube(
+    rendered: ose_data::DragCube,
+    base: Option<&ose_data::DragCube>,
+) -> ose_data::DragCube {
+    let Some(b) = base.filter(|b| b.name != "Default") else {
+        return rendered;
+    };
+    let mean = |x: [f64; 6], y: [f64; 6]| std::array::from_fn(|k| 0.5 * (x[k] + y[k]));
+    ose_data::DragCube {
+        name: rendered.name.clone(),
+        area: mean(rendered.area, b.area),
+        drag: mean(rendered.drag, b.drag),
+        depth: mean(rendered.depth, b.depth),
+        drag_multiplier: mean(rendered.drag_multiplier, b.drag_multiplier),
+        center: (rendered.center + b.center) * 0.5,
+        size: (rendered.size + b.size) * 0.5,
+    }
+}
+
+/// The eight corners of a part's bounds turned with it, in the vessel frame from the part's position.
+fn vessel_corners(q: ose_data::craft::Quat, b: ose_data::PartBounds) -> [DVec3; 8] {
+    let q = q.normalized();
+    let q = [q.x, q.y, q.z, q.w];
+    thermal::box_corners(b.center_m, b.size_m * 0.5).map(|c| {
+        let u = aero::rotate(q, c);
+        DVec3::new(u.x, u.y, -u.z)
+    })
+}
+
 /// An orthonormal basis with `y` along the vessel axis.
 pub(crate) fn basis(facing: DVec3) -> (DVec3, DVec3, DVec3) {
     let y = facing.normalized();
@@ -717,13 +772,18 @@ impl Structure {
         let sizes = rigid.sizes_m.clone();
         let thermal_mass: Vec<f64> = (0..craft.parts.len())
             .map(|i| {
-                let modifier = defs
-                    .iter()
-                    .find(|d| d.id == craft.parts[i].part_id)
-                    .map(|d| d.thermal_mass_modifier)
-                    .unwrap_or(1.0);
-                (rigid.dry_masses_t[i] * thermal::SPECIFIC_HEAT * modifier)
-                    .max(thermal::MIN_THERMAL_MASS)
+                let def = defs.iter().find(|d| d.id == craft.parts[i].part_id);
+                let modifier = def.map(|d| d.thermal_mass_modifier).unwrap_or(1.0);
+                // `PartComponent.OnStart` takes the part's own mass: a fairing's panels are a mass modifier
+                // (`Data_Fairing.MassModifierAmount`) it leaves out (KSP2's 1.25 m fairing heats as its
+                // 0.19 t base however tall its shell)
+                let mass = match def {
+                    Some(d) if ose_data::fairing::def(&d.id).is_some() => {
+                        rigid.dry_masses_t[i].min(d.mass_t)
+                    }
+                    _ => rigid.dry_masses_t[i],
+                };
+                (mass * thermal::SPECIFIC_HEAT * modifier).max(thermal::MIN_THERMAL_MASS)
             })
             .collect();
         let root = craft
@@ -1180,6 +1240,7 @@ impl Structure {
                 .collect(),
             thermal_mass,
             reentry_flux_kw: vec![0.0; n],
+            exposed: vec![0.0; n],
             exhaust_flux_kw: vec![0.0; n],
             outside_exhaust_flux_kw: vec![0.0; n],
             jets: Vec::new(),
@@ -1234,6 +1295,18 @@ impl Structure {
                         );
                     }
                     crate::collide::model_hull(&def.id, craft.parts[i].local_rotation)
+                })
+                .collect(),
+            stowed_corners: (0..n)
+                .map(|i| {
+                    let b = def_of(i).and_then(|d| d.bounds)?;
+                    Some(vessel_corners(craft.parts[i].local_rotation, b))
+                })
+                .collect(),
+            extended_corners: (0..n)
+                .map(|i| {
+                    let g = def_of(i).and_then(|d| d.landing_gear.as_ref())?;
+                    Some(vessel_corners(craft.parts[i].local_rotation, g.extended?))
                 })
                 .collect(),
             extended_box: (0..n)
@@ -1342,10 +1415,7 @@ impl Structure {
                     def_of(i)
                         .and_then(|d| d.engines.first())
                         .filter(|e| e.air_breathing)
-                        .map(|e| crate::flight::Jet {
-                            vel_curve: e.vel_curve.clone(),
-                            atm_curve: e.atm_curve.clone(),
-                        })
+                        .map(crate::flight::Jet::of)
                 })
                 .collect(),
             rcs_defs: (0..n)
@@ -1384,7 +1454,32 @@ impl Structure {
                 .iter()
                 .map(|p| {
                     let f = p.fairing.as_ref().filter(|f| f.valid_for(&p.part_id))?;
-                    Some(f.drag_cube(ose_data::fairing::def(&p.part_id)?))
+                    Some(with_base_cube(
+                        f.drag_cube(ose_data::fairing::def(&p.part_id)?),
+                        defs.iter()
+                            .find(|d| d.id == p.part_id)
+                            .and_then(|d| d.drag_cubes.first()),
+                    ))
+                })
+                .collect(),
+            shroud_shields: craft
+                .parts
+                .iter()
+                .map(|p| p.shroud_shields == Some(true))
+                .collect(),
+            wall_cube: (0..n)
+                .map(|i| {
+                    let w = ose_data::engine_shroud::wall_for(craft, i)?;
+                    let base = def_of(i).and_then(|d| d.drag_cubes.first());
+                    let cube = with_base_cube(w.drag_cube(base), base);
+                    let corners = vessel_corners(
+                        craft.parts[i].local_rotation,
+                        ose_data::PartBounds {
+                            size_m: cube.size,
+                            center_m: cube.center,
+                        },
+                    );
+                    Some((cube, corners, ose_data::engine_shroud::node_part(craft, i)))
                 })
                 .collect(),
             fairing_panel_t: craft
@@ -2019,10 +2114,7 @@ impl Structure {
         self.engine_response[i] = m.response;
         self.engine_mixture[i] = Some(m.propellant_mixture.clone());
         self.engine_nozzles[i] = m.thrust_transforms.clone();
-        self.engine_jet[i] = m.air_breathing.then(|| crate::flight::Jet {
-            vel_curve: m.vel_curve.clone(),
-            atm_curve: m.atm_curve.clone(),
-        });
+        self.engine_jet[i] = m.air_breathing.then(|| crate::flight::Jet::of(&m));
     }
 
     /// Mode switches under way count down; a finished one takes up its mode.
@@ -2699,6 +2791,30 @@ impl Structure {
     }
 
     /// A part's box at rest (centre, half size), vessel frame, with landing gear as it is now.
+    /// Part `i`'s outline for the airflow: the corners of its bounds turned with it (`part_box` is the box
+    /// square to the vessel around them, a padded outline for a part mounted at an angle).
+    pub fn part_corners(&self, i: usize) -> [DVec3; 8] {
+        // a shroud or wall on: KSP2 outlines the weighted cube, the part and its wall together
+        if let Some((_, corners)) = self.wall_on(i) {
+            let at = self.rigid.rest_position(i);
+            return corners.map(|k| at + k);
+        }
+        let corners = match (&self.extended_corners[i], self.gear_out[i]) {
+            (Some(c), true) => Some(c),
+            _ => self.stowed_corners[i].as_ref(),
+        };
+        match corners {
+            Some(c) => {
+                let at = self.rigid.rest_position(i);
+                c.map(|k| at + k)
+            }
+            None => {
+                let (c, h) = self.part_box(i);
+                thermal::box_corners(c, h)
+            }
+        }
+    }
+
     pub fn part_box(&self, i: usize) -> (DVec3, DVec3) {
         let (offset, half) = match (&self.extended_box[i], self.gear_out[i]) {
             (Some(b), true) => *b,
@@ -2715,8 +2831,39 @@ impl Structure {
     pub fn rest_sag_m(&self, i: usize) -> f64 {
         match (&self.gear_defs[i], self.gear_out[i]) {
             (Some(g), true) if g.leg => 0.5 * g.suspension_m.max(0.0),
+            // a wheel sits pushed in as far as KSP2's automatic spring holds it (`flight::static_sag`)
+            (Some(g), true) if self.is_wheel(i) => {
+                g.suspension_m.max(0.0) * crate::flight::static_sag(&self.part_ids[i])
+            }
             _ => 0.0,
         }
+    }
+
+    /// A landing gear's wheel, out, whose KSP2 collider is known (`flight::wheel_collider_centre`): it meets
+    /// the ground at its wheel collider (`wheel_hub`, `radius_m`), as KSP2's `WheelCollider` does, not on its
+    /// part's box.
+    pub fn is_wheel(&self, i: usize) -> bool {
+        self.gear_out[i]
+            && crate::flight::wheel_collider_centre(&self.part_ids[i]).is_some()
+            && self.gear_defs[i]
+                .as_ref()
+                .is_some_and(|g| !g.leg && g.radius_m > 0.0)
+    }
+
+    /// Where a wheel's hub hangs with its suspension let all the way out, vessel frame. KSP2's
+    /// `WheelCollider` sits `center` above its `wheelCol` transform (`wheel_position`) along the part's +Y,
+    /// and its wheel hangs up to `suspensionDistance` below that (strike taxi -geo: `colliders.csv` centre,
+    /// `taxi-geometry.csv` `wheel_centre` and `wheel_pose`).
+    pub fn wheel_hub(&self, i: usize) -> DVec3 {
+        let travel = self.gear_defs[i]
+            .as_ref()
+            .map_or(0.0, |g| g.suspension_m.max(0.0));
+        let centre = crate::flight::wheel_collider_centre(&self.part_ids[i]).unwrap_or(0.0);
+        self.wheel_position(i)
+            + crate::rigid::to_vessel(aero::rotate(
+                self.part_rot[i],
+                DVec3::new(0.0, centre - travel, 0.0),
+            ))
     }
 
     /// Part `i`'s model hull, when it has one and is not folded out.
@@ -2735,6 +2882,30 @@ impl Structure {
     /// not on the corners of their boxes), or its box's corners for a part without one and for landing gear,
     /// whose wheel or foot and suspension stand on the box (`gear_defs`).
     pub fn ground_points(&self, i: usize) -> Vec<DVec3> {
+        if self.is_wheel(i) {
+            // the wheel's rim: points round a sphere of its radius about its hub, hanging free
+            let c = self.wheel_hub(i);
+            let r = self.gear_defs[i].as_ref().map_or(0.0, |g| g.radius_m);
+            let d = r / 3f64.sqrt();
+            let mut out = Vec::with_capacity(14);
+            for k in 0..3 {
+                for s in [-1.0, 1.0] {
+                    let mut v = [0.0; 3];
+                    v[k] = s * r;
+                    out.push(c + DVec3::new(v[0], v[1], v[2]));
+                }
+            }
+            for k in 0..8 {
+                out.push(
+                    c + DVec3::new(
+                        if k & 1 == 0 { -d } else { d },
+                        if k & 2 == 0 { -d } else { d },
+                        if k & 4 == 0 { -d } else { d },
+                    ),
+                );
+            }
+            return out;
+        }
         if self.gear_defs[i].is_none() {
             if let Some(h) = self.model_hull(i) {
                 return h.points_at(self.rigid.rest_position(i));
@@ -2943,13 +3114,17 @@ impl Structure {
             .enumerate()
             .map(|(k, &i)| {
                 let g = self.gear_defs[i].as_ref().expect("gear");
+                let cfg = p.part_control(i);
                 crate::flight::DriveWheel {
                     radius_m: g.radius_m,
                     torque_knm: g.motor.as_ref().map(|m| m.torque_curve.clone()),
                     ec_per_s: g.motor.as_ref().map(|m| m.ec_per_s).unwrap_or(0.0),
                     brake_knm: g.brake_torque_knm,
-                    steers: g.steerable,
-                    at_m: place(self.rigid.rest_position(i) - mass.centre_m),
+                    steers: g.steerable && cfg.wheel_steering,
+                    steer_invert: cfg.wheel_steer_invert,
+                    steer_manual: cfg.wheel_steer_manual,
+                    at_m: place(self.wheel_position(i) - mass.centre_m),
+                    sag_m: g.suspension_m.max(0.0) * crate::flight::static_sag(&self.part_ids[i]),
                     dynamics: g.dynamics.clone(),
                     state: if carry {
                         previous[k].state.clone()
@@ -2972,7 +3147,7 @@ impl Structure {
         let heights: Vec<f64> = wheels
             .iter()
             .map(|&i| {
-                let r = self.rigid.rest_position(i) - mass.centre_m;
+                let r = self.wheel_position(i) - mass.centre_m;
                 let below = if level { r.z } else { r.y };
                 below.abs() + self.gear_defs[i].as_ref().map_or(0.0, |g| g.radius_m)
             })
@@ -2982,6 +3157,16 @@ impl Structure {
         } else {
             heights.iter().sum::<f64>() / heights.len() as f64
         };
+        if level {
+            let (rest, top) = self.level_pitch_limits(&wheels, mass.centre_m);
+            if !carry {
+                // set down where it rests
+                p.drive.pitch_rad = rest;
+                p.drive.pitch_rate_rad_s = 0.0;
+            }
+            p.drive.rest_pitch_rad = rest;
+            p.drive.max_pitch_rad = top;
+        }
         let along: Vec<f64> = p.drive.wheels.iter().map(|w| w.at_m[0]).collect();
         let spread = along.iter().cloned().fold(f64::MIN, f64::max)
             - along.iter().cloned().fold(f64::MAX, f64::min);
@@ -2990,6 +3175,110 @@ impl Structure {
         } else {
             1.0
         };
+    }
+
+    /// Where part `i`'s wheel rolls, vessel frame: its model's `wheelCol` (`assets/own/wheel-colliders.json`,
+    /// `tools/export_wheel_colliders.py`), the transform KSP2's WheelCollider sits on, or the part's origin for a
+    /// part without one. The Mk1 main gear holds its wheel 0.52 m forward of where it is attached, which puts
+    /// KSP2's jet on its mains with 11.3 kN on the nose wheel (strike taxi -geo).
+    pub fn wheel_position(&self, i: usize) -> DVec3 {
+        static WHEELS: std::sync::OnceLock<std::collections::HashMap<String, [f64; 3]>> =
+            std::sync::OnceLock::new();
+        let wheels = WHEELS.get_or_init(|| {
+            serde_json::from_str(include_str!("../../../assets/own/wheel-colliders.json"))
+                .expect("wheel colliders")
+        });
+        let origin = self.rigid.rest_position(i);
+        match wheels.get(&self.part_ids[i]) {
+            Some(&[x, y, z]) => {
+                origin
+                    + crate::rigid::to_vessel(aero::rotate(self.part_rot[i], DVec3::new(x, y, z)))
+            }
+            None => origin,
+        }
+    }
+
+    /// A level craft's (nose +Y, belly +Z) pitch where it rests on its gear and the most it can rotate nose up
+    /// on its main gear, rad (`flight::Drive`). It rests where its centre of mass sits lowest over its
+    /// ground points (every wheel at its resting sag), as KSP2's craft settles onto its nose and main legs;
+    /// it rotates until a part that is not gear comes down to the gear behind its centre of mass with
+    /// those legs fully compressed (KSP2 strike tail run 6: Stock04_Jet's engine scraped at 18.0°).
+    fn level_pitch_limits(&self, wheels: &[usize], centre: DVec3) -> (f64, f64) {
+        let present: Vec<usize> = (0..self.rigid.len())
+            .filter(|&i| self.rigid.present[i])
+            .collect();
+        if wheels.is_empty() {
+            return (0.0, crate::flight::MAX_ROTATE_RAD);
+        }
+        let points: Vec<(usize, Vec<DVec3>)> = present
+            .iter()
+            .map(|&i| {
+                (
+                    i,
+                    self.ground_points(i)
+                        .into_iter()
+                        .map(|q| q - centre)
+                        .collect(),
+                )
+            })
+            .collect();
+        // nose up by `t`, how far below the centre of mass point `q` lies
+        let below = |q: DVec3, t: f64| q.z * t.cos() - q.y * t.sin();
+        let deepest = |qs: &[DVec3], t: f64, lift: f64| {
+            qs.iter()
+                .map(|&q| below(q, t))
+                .fold(f64::NEG_INFINITY, f64::max)
+                - lift
+        };
+        let step = 0.0005;
+        let angle = |k: i32| k as f64 * step;
+        let rest = (-700..=700)
+            .map(angle)
+            .map(|t| {
+                let h = points
+                    .iter()
+                    .map(|(i, qs)| deepest(qs, t, self.rest_sag_m(*i)))
+                    .fold(f64::NEG_INFINITY, f64::max);
+                (t, h)
+            })
+            .fold(
+                (0.0, f64::INFINITY),
+                |a, b| if b.1 < a.1 - 1e-9 { b } else { a },
+            )
+            .0;
+        // the gear it rotates on: behind the centre of mass
+        let mains: Vec<&(usize, Vec<DVec3>)> = points
+            .iter()
+            .filter(|(i, _)| wheels.contains(i) && self.rigid.rest_position(*i).y < centre.y)
+            .collect();
+        if mains.is_empty() {
+            return (rest, crate::flight::MAX_ROTATE_RAD.max(rest));
+        }
+        let top = (0..=2400)
+            .map(angle)
+            .filter(|&t| t > rest)
+            .find(|&t| {
+                let gear = mains
+                    .iter()
+                    .map(|(i, qs)| {
+                        // a wheel pivots on its rim pushed in as at rest; a gear box fully compressed
+                        let travel = if self.is_wheel(*i) {
+                            self.rest_sag_m(*i)
+                        } else {
+                            self.gear_defs[*i]
+                                .as_ref()
+                                .map_or(0.0, |g| g.suspension_m.max(0.0))
+                        };
+                        deepest(qs, t, travel)
+                    })
+                    .fold(f64::NEG_INFINITY, f64::max);
+                points
+                    .iter()
+                    .filter(|(i, _)| self.gear_defs[*i].is_none())
+                    .any(|(_, qs)| deepest(qs, t, 0.0) >= gear)
+            })
+            .unwrap_or(1.2);
+        (rest, top)
     }
 
     /// Whether it carries a drill (a converter that `harvests`).
@@ -4368,16 +4657,30 @@ impl Structure {
             .collect();
         let (bx, by, bz) = flow.frame;
         let centre = self.mass_properties().centre_m;
-        let boxes: Vec<(DVec3, DVec3)> = present.iter().map(|&i| self.part_box(i)).collect();
+        let boxes: Vec<[DVec3; 8]> = present.iter().map(|&i| self.part_corners(i)).collect();
         let local =
             |velocity: DVec3| DVec3::new(velocity.dot(bx), velocity.dot(by), velocity.dot(bz));
-        let exposed = if flow.angular_velocity.length_squared() == 0.0
-            && flow.velocity.length_squared() > 0.0
-        {
-            thermal::exposed_proportions(
+        // KSP2 shadows parts once for the whole craft (`OcclusionAlgorithmJob`), along its velocity through space
+        // and with each outline boxed along the world's x and y axes: the corners projected square to the flow
+        // keep only those two components (`OcclusionUpdateParallelJob`). KSP2's y is the spin axis and its x
+        // lies in the equator, so for a craft in an equatorial orbit that is north and across the flow, which
+        // is what is used here for every flow (KSP2's x itself would collapse every outline twice an orbit,
+        // where the flow runs along it); a flow along the spin axis takes the craft's own axes. A craft only
+        // spinning in still air takes each part's own upstream direction instead.
+        let travel = if flow.orbital_velocity.length_squared() > 0.0 {
+            flow.orbital_velocity
+        } else {
+            flow.velocity
+        };
+        let exposed = if flow.velocity.length_squared() > 0.0 {
+            let d = local(travel).normalized();
+            let north = local(DVec3::new(0.0, 0.0, 1.0));
+            let side = d.cross(north);
+            thermal::exposed_proportions_across(
                 &boxes,
-                local(flow.velocity).normalized(),
+                d,
                 flow.mach(flow.velocity.length()),
+                (side.length_squared() > 1e-6).then_some((side, north)),
             )
         } else {
             present
@@ -4406,16 +4709,11 @@ impl Structure {
             };
             let du = DVec3::new(d.x, d.y, -d.z);
             let local = aero::rotate_inverse(self.part_rot[i], du);
-            let (airstream, cd, wetted) = match &self.drag_faces(i) {
-                Some(f) => {
-                    let (a, cd) = f.airstream(&self.curves, local, mach);
-                    (a, cd, f.wetted())
-                }
-                None => {
-                    let s = self.rigid.sizes_m[i];
-                    (0.0, 0.0, 2.0 * (s.x * s.y + s.y * s.z + s.x * s.z))
-                }
+            let (airstream, cd) = match &self.drag_faces(i) {
+                Some(f) => f.airstream(&self.curves, local, mach),
+                None => (0.0, 0.0),
             };
+            let wetted = self.wetted_m2(i);
             // under a fairing or in a closed bay the airflow does not reach it
             let reach = if self.shielded[i] { 0.0 } else { exposed[k] };
             let mut flux = thermal::reentry_flux(mach, reach, airstream, flow.density, cd);
@@ -4444,6 +4742,7 @@ impl Structure {
                 }
             }
             self.reentry_flux_kw[i] = flux;
+            self.exposed[i] = reach;
             self.temperature_k[i] = thermal::step_temperature(
                 self.temperature_k[i],
                 self.thermal_mass[i],
@@ -4503,12 +4802,9 @@ impl Structure {
         self.exhaust_flux_kw.fill(0.0);
         self.jets.clear();
         let mut pushes = Vec::new();
-        let boxes: Vec<(usize, DVec3, DVec3)> = (0..self.rigid.len())
+        let boxes: Vec<(usize, [DVec3; 8])> = (0..self.rigid.len())
             .filter(|&i| self.rigid.present[i])
-            .map(|i| {
-                let (c, h) = self.part_box(i);
-                (i, c, h)
-            })
+            .map(|i| (i, self.part_corners(i)))
             .collect();
         for i in 0..self.rigid.len() {
             let Some(def) = self.exhaust_defs[i].filter(|_| self.rigid.present[i]) else {
@@ -4546,9 +4842,9 @@ impl Structure {
                 });
                 let hits: Vec<(usize, f64)> = boxes
                     .iter()
-                    .filter(|&&(j, _, _)| j != i)
-                    .filter_map(|&(j, c, h)| {
-                        crate::exhaust::sweep_box(origin, dir, radius, c, h)
+                    .filter(|&&(j, _)| j != i)
+                    .filter_map(|&(j, corners)| {
+                        crate::exhaust::sweep_part(&corners, origin, dir, radius)
                             .filter(|&d| d <= range)
                             .map(|d| (j, d))
                     })
@@ -4736,6 +5032,46 @@ impl Structure {
         Some(self.split_off(x, y, z))
     }
 
+    /// The root struck the ground harder than it takes (with whatever else broke in the same blow): those parts
+    /// go, and everything they held comes apart into pieces, one per part tree left, each carrying on with its
+    /// own motion. KSP2 destroys just the struck root (`PartBehavior.HandlePartDestruction`) and its children
+    /// become vessels of their own: its Stock04_Jet nosing into the runway lost its cockpit, nose gear and front
+    /// tank, and the other nine parts slid on together (reference\ksp2-strike-tail-run2). Offsets and
+    /// velocities are from the craft's centre of mass as it was.
+    pub fn root_struck(&mut self, parts: &[usize], p: &Powered) -> Vec<Piece> {
+        let all: Vec<usize> = (0..self.rigid.len())
+            .filter(|&i| self.rigid.present[i])
+            .collect();
+        let (all_c, all_v) = self.rigid.centre_of(&all);
+        self.rigid.remove_parts(parts);
+        self.net.remove_parts(parts);
+        self.airflow_last_tick = None;
+        let (x, y, z) = crate::flight::vessel_basis(p);
+        let to_inertial = |v: DVec3| x * v.x + y * v.y + z * v.z;
+        let mut pieces = Vec::new();
+        for g in self.rigid.groups() {
+            if g.iter().all(|&i| !self.rigid.present[i]) {
+                continue;
+            }
+            let (c, v) = self.rigid.centre_of(&g);
+            let mass = self.net.mass_of(&g);
+            let dry: f64 = g.iter().map(|&i| self.net.dry_t[i]).sum();
+            pieces.push(Piece {
+                mass_t: mass,
+                propellant_t: mass - dry,
+                offset_m: to_inertial(c - all_c),
+                dv_mps: to_inertial(v - all_v),
+                spin: DVec3::ZERO,
+                parts: g,
+            });
+        }
+        for piece in &pieces {
+            self.rigid.remove_parts(&piece.parts);
+            self.net.remove_parts(&piece.parts);
+        }
+        pieces
+    }
+
     /// Destroy parts that burned up: they leave the structure, and whatever only they held on breaks off
     /// as pieces. `None` when the root burned (the vessel is lost).
     pub fn burn_up(&mut self, parts: &[usize], facing: DVec3) -> Option<Vec<Piece>> {
@@ -4866,6 +5202,10 @@ impl Structure {
                     }
                 }
             }
+            // a sealed shroud set to shield covers its own engine (`FindEnclosedParts` adds the shroud's part)
+            if self.shroud_shields[f] && self.rigid.present[f] && self.wall_on(f).is_some() {
+                shielded[f] = true;
+            }
             if self.cargo_bay[f] && self.rigid.present[f] && !self.bay_open[f] {
                 let (bc, bh) = self.part_box(f);
                 for (j, s) in shielded.iter_mut().enumerate() {
@@ -4994,7 +5334,72 @@ impl Structure {
     fn drag_faces(&self, i: usize) -> Option<Faces> {
         self.chute_faces(i)
             .or_else(|| self.fairing_faces(i))
+            .or_else(|| self.gear_faces(i))
+            .or_else(|| self.wall_faces(i))
             .or(self.faces[i])
+    }
+
+    /// Part `i`'s cube and corners with its shroud or wall on, while the part holding it up is still there.
+    fn wall_on(&self, i: usize) -> Option<(&ose_data::DragCube, &[DVec3; 8])> {
+        let (cube, corners, holder) = self.wall_cube.get(i)?.as_ref()?;
+        holder
+            .is_none_or(|h| self.rigid.present.get(h).copied().unwrap_or(false))
+            .then_some((cube, corners))
+    }
+
+    /// An engine's shroud (or a tube's wall) on: the part drags as its model and the wall together, covered by
+    /// its attach nodes as its own cube.
+    fn wall_faces(&self, i: usize) -> Option<Faces> {
+        self.faces[i]?;
+        let mut faces = Faces::from_cube(self.wall_on(i)?.0);
+        for cover in &self.face_covers[i] {
+            if cover.attached(&self.rigid.present) {
+                faces.cover(cover.direction, cover.area);
+            }
+        }
+        Some(faces)
+    }
+
+    /// The airflow forces on each part at the last `aero` call (vessel frame, kN), where resolved.
+    pub fn aero_forces(&self) -> &[PartForce] {
+        self.resolved_aero_forces
+            .as_deref()
+            .or(self.airflow_last_tick.as_deref())
+            .unwrap_or(&[])
+    }
+
+    /// Part `i`'s area open to the air, m^2 (`WettedArea`), what it cools into the air through.
+    pub fn wetted_m2(&self, i: usize) -> f64 {
+        // a shaped fairing's shell drags, but its wetted area stays its base's (`Module_Drag.SetExposedArea` is
+        // not run again once the shell's cube is weighted in: KSP2's 1.25 m fairing cools through 2.0 m^2)
+        let faces = if self.fairing_faces(i).is_some() || self.wall_on(i).is_some() {
+            self.faces[i]
+        } else {
+            self.drag_faces(i)
+        };
+        match faces {
+            Some(f) => f.wetted(),
+            None => {
+                let s = self.rigid.sizes_m[i];
+                2.0 * (s.x * s.y + s.y * s.z + s.x * s.z)
+            }
+        }
+    }
+
+    /// A wheel or leg folded out: its `EXTENDED` cube (KSP2's gear on the jet reaches 2.9 m^2 of air out,
+    /// 1.9 folded), covered by its attach nodes as the folded one.
+    fn gear_faces(&self, i: usize) -> Option<Faces> {
+        if !self.gear_out.get(i).copied().unwrap_or(false) || self.faces[i].is_none() {
+            return None;
+        }
+        let cube = self.gear_defs.get(i)?.as_ref()?.extended_cube.as_ref()?;
+        let mut faces = Faces::from_cube(cube);
+        for cover in &self.face_covers[i] {
+            if cover.attached(&self.rigid.present) {
+                faces.cover(cover.direction, cover.area);
+            }
+        }
+        Some(faces)
     }
 
     /// A shaped fairing's faces while its panels are on: the shell's own cube (`SetDragCubes(jettisoned:
@@ -6329,6 +6734,8 @@ mod tests {
         s.heatshields.fill(None);
         s.stowed_box[0] = (DVec3::ZERO, DVec3::new(1.0, 1.0, 1.0));
         s.stowed_box[1] = (DVec3::ZERO, DVec3::new(0.5, 0.5, 0.5));
+        s.stowed_corners[0] = Some(thermal::box_corners(DVec3::ZERO, DVec3::new(1.0, 1.0, 1.0)));
+        s.stowed_corners[1] = Some(thermal::box_corners(DVec3::ZERO, DVec3::new(0.5, 0.5, 0.5)));
         s
     }
 
@@ -6514,6 +6921,7 @@ mod tests {
         let flow = Airflow {
             frame: crate::flight::vessel_basis(&p),
             velocity: DVec3::ZERO,
+            orbital_velocity: DVec3::ZERO,
             angular_velocity: DVec3::new(3.0, 5.0, 7.0),
             density: 1.0,
             speed_of_sound: 100.0,
@@ -6591,6 +6999,7 @@ mod tests {
         let flow = Airflow {
             frame: crate::flight::vessel_basis(&p),
             velocity: DVec3::ZERO,
+            orbital_velocity: DVec3::ZERO,
             angular_velocity: DVec3::new(0.0, 0.0, 10.0),
             density: 1.0,
             speed_of_sound: 1.0,
@@ -6702,6 +7111,7 @@ mod tests {
         let flow = Airflow {
             frame: crate::flight::vessel_basis(&p),
             velocity: DVec3::ZERO,
+            orbital_velocity: DVec3::ZERO,
             angular_velocity: DVec3::new(0.0, 0.0, 1.0),
             density: 1.0,
             speed_of_sound: 100.0,
@@ -7039,6 +7449,7 @@ mod tests {
                 DVec3::new(0.0, 0.0, 1.0),
             ),
             velocity: DVec3::ZERO,
+            orbital_velocity: DVec3::ZERO,
             angular_velocity: DVec3::new(0.0, 0.0, 1.0),
             density: 1.0,
             speed_of_sound: 100.0,
@@ -7201,7 +7612,7 @@ mod tests {
         // the moment arithmetic about the part's origin (a shaped wing lifts at its mesh centre otherwise)
         s.lift_defs[wing].as_mut().unwrap().0.pressure_offset_m = DVec3::ZERO;
         let frame = crate::flight::vessel_basis(&p);
-        let r = s.part_box(wing).0 - s.mass_properties().centre_m;
+        let r = s.rigid.rest_position(wing) - s.mass_properties().centre_m;
         let axis = DVec3::new(0.0, 0.0, 1.0);
         let spin = r.cross(axis).normalized();
         let v = spin.cross(r);
@@ -7210,6 +7621,7 @@ mod tests {
         let flow = Airflow {
             frame,
             velocity: DVec3::ZERO,
+            orbital_velocity: DVec3::ZERO,
             angular_velocity: spin,
             density: 1.0,
             speed_of_sound: 340.0,
@@ -7238,6 +7650,7 @@ mod tests {
         let flow = Airflow {
             frame,
             velocity: DVec3::new(2.0, 1.0, 0.0),
+            orbital_velocity: DVec3::new(2.0, 1.0, 0.0),
             angular_velocity: DVec3::new(2.0, -1.0, 3.0),
             density: 1.0,
             speed_of_sound: 10.0,
@@ -7257,6 +7670,7 @@ mod tests {
             Airflow {
                 frame: (turn(frame.0), turn(frame.1), turn(frame.2)),
                 velocity: turn(flow.velocity),
+                orbital_velocity: turn(flow.orbital_velocity),
                 angular_velocity: turn(flow.angular_velocity),
                 ..flow
             },
@@ -7332,6 +7746,7 @@ mod tests {
             let flow = Airflow {
                 frame: crate::flight::vessel_basis(&p),
                 velocity: p.v,
+                orbital_velocity: p.v,
                 angular_velocity: p.angvel + p.facing * p.roll_rate,
                 density: 1.0,
                 speed_of_sound: 340.0,
@@ -7378,10 +7793,14 @@ mod tests {
             &settings,
             0.02,
         );
-        p.roll_rad = std::f64::consts::FRAC_PI_2;
+        // the craft and the flow turned together about the spin axis: shadows are boxed on north and across the
+        // flow (KSP2's world axes), so only a turn that keeps north leaves them as they were
+        let _ = &mut p;
+        let turn = |v: DVec3| DVec3::new(-v.y, v.x, v.z);
+        let (x, y, z) = crate::flight::vessel_basis(&p);
         b.update_heat(
-            crate::flight::vessel_basis(&p),
-            DVec3::new(200.0, 100.0, -1200.0),
+            (turn(x), turn(y), turn(z)),
+            turn(DVec3::new(1200.0, 100.0, 200.0)),
             0.02,
             4.0,
             220.0,
@@ -7756,6 +8175,32 @@ mod tests {
         assert!(get(&stage, "Methane").is_some() && get(&stage, "Oxidizer").is_some());
         assert!(get(&stage, "ElectricCharge").is_none(), "{stage:?}");
         assert!(get(&stage, "Methane").unwrap().2 <= methane.2);
+    }
+
+    #[test]
+    fn an_engine_shroud_drags_as_its_shroud_until_the_part_under_it_goes() {
+        let (crafts, defs, res) = assets();
+        for (craft, engine) in [
+            ("Kerbal K1", "engine_1v_methalox_terrier"),
+            ("Kerbal K2", "engine_2v_methalox_poodle"),
+        ] {
+            let c = crafts.iter().find(|c| c.name == craft).unwrap();
+            let mut s = Structure::build(c, &defs, &res);
+            let i = c.parts.iter().position(|p| p.part_id == engine).unwrap();
+            let wall = ose_data::engine_shroud::wall_for(c, i).expect("its shroud");
+            let (cube, _) = s.wall_on(i).expect("on while the decoupler is there");
+            // the cube reaches down the wall to the part under the engine
+            assert!(
+                cube.center.y - 0.5 * cube.size.y <= wall.rings[0].0 + 1e-2,
+                "{craft}: {cube:?}"
+            );
+            assert!(s.wall_faces(i).is_some(), "{craft}: drags as its shroud");
+            assert!(!s.shielded[i], "{craft}: a shroud covers nothing");
+            // the decoupler under it gone (staged away): the shroud goes with it
+            let holder = ose_data::engine_shroud::node_part(c, i).unwrap();
+            s.rigid.present[holder] = false;
+            assert!(s.wall_on(i).is_none(), "{craft}");
+        }
     }
 
     #[test]
@@ -9801,6 +10246,7 @@ mod tests {
                     Airflow {
                         frame,
                         velocity,
+                        orbital_velocity: velocity,
                         angular_velocity: DVec3::new(0.1, -0.2, 0.3),
                         density: 1.2,
                         speed_of_sound: 340.0,
@@ -10188,6 +10634,8 @@ mod tests {
         s.engine_jet[pair[0]] = Some(crate::flight::Jet {
             vel_curve: None,
             atm_curve: None,
+            flow_mult_cap: None,
+            flow_mult_cap_sharpness: 2.0,
         });
         s.intake_area_m2[s.root] = 1.0;
         let vacuum = s.engine_demands(0, 1.0, Default::default());
@@ -10466,6 +10914,8 @@ mod tests {
                     s.engine_jet[engine] = Some(crate::flight::Jet {
                         vel_curve: None,
                         atm_curve: None,
+                        flow_mult_cap: None,
+                        flow_mult_cap_sharpness: 2.0,
                     });
                     s.intake_area_m2[s.root] = 1.0;
                 }

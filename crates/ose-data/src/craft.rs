@@ -89,6 +89,11 @@ pub struct CraftPart {
     /// A procedural fairing's wall (`Data_Fairing.CrossSections`); `None` wraps whatever stands on the base.
     #[serde(default)]
     pub fairing: Option<crate::fairing::FairingShape>,
+    /// An engine shroud's `AerodynamicallyShieldContents` as the craft was saved: a sealed shroud set to
+    /// shield takes its engine out of the airflow (KSP2's older saves leave it out, which reads as on). `None`:
+    /// the part's own setting. (Protocol 87.)
+    #[serde(default)]
+    pub shroud_shields: Option<bool>,
     /// A parachute's deploy settings when changed from the part's own (`Data_Parachute` `DeploymentMode`,
     /// `minAirPressureToOpen`, `deployAltitude`); `None` keeps the part's defaults.
     #[serde(default)]
@@ -284,6 +289,20 @@ impl CraftPart {
             if let Some(r) = crate::procedural::evaluate_cached(&def.id, shape, mirrored) {
                 let c = r.cube.center;
                 lift.pressure_offset_m = DVec3::new(c[0], c[1], c[2]);
+            }
+        }
+        // A shaped part's drag (and the re-entry heat and occlusion that read it) comes from its baked mesh
+        // (`Module_Drag.SetDragCube` renders the posed model): the catalog has no cube for it.
+        if let Some(shape) = self.shape.as_ref().filter(|s| s.valid_for(&def.id)) {
+            let mirrored = self.flight.as_ref().is_some_and(|f| f.mirrored);
+            if let Some(r) = crate::procedural::evaluate_cached(&def.id, shape, mirrored) {
+                result.drag_cubes = vec![r.drag_cube.clone()];
+                // and its outline (what shadows the parts behind it from the airflow) is the mesh's bounds
+                let v = |a: [f64; 3]| DVec3::new(a[0], a[1], a[2]);
+                result.bounds = Some(crate::PartBounds {
+                    size_m: v(r.cube.size),
+                    center_m: v(r.cube.center),
+                });
             }
         }
         // A shaped wing's moving surface turns about its own swept hinge and lifts along its own axis

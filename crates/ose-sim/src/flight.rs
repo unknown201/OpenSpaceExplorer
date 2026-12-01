@@ -448,6 +448,9 @@ pub struct Powered {
     /// What is left of a jump's push, s.
     #[serde(default)]
     pub eva_push_s: f64,
+    /// How fast a Kerbal on the ground turns toward the way it walks, rad/s (KSP2's `RotateForwardAngularVelocity`).
+    #[serde(default)]
+    pub eva_turn_rad_s: f64,
     /// A Kerbal in the water (`crate::swim`): its water-drag state while it floats, `None` out of the water.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eva_water: Option<crate::swim::InWater>,
@@ -487,16 +490,37 @@ pub struct Powered {
 /// evaluates it at `atmDensity * 0.8163265306122448` (1 / 1.225 kg/m^3).
 pub const JET_DENSITY_SCALE: f64 = 0.816_326_530_612_244_8;
 
-/// How a jet's thrust follows the flight: against Mach and against air density.
+/// How a jet's thrust follows the flight: against Mach and against air density, softly capped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Jet {
     pub vel_curve: Option<Curve>,
     pub atm_curve: Option<Curve>,
+    /// `flowMultCap` and `flowMultCapSharpness` (`ose_data::EngineMode`); `None`: uncapped.
+    #[serde(default)]
+    pub flow_mult_cap: Option<f64>,
+    #[serde(default = "two")]
+    pub flow_mult_cap_sharpness: f64,
+}
+
+fn two() -> f64 {
+    2.0
 }
 
 impl Jet {
-    /// Share of rated thrust at `mach` in air of `density` (kg/m^3), the original's `FlowMultiplier`;
-    /// nothing without oxygen or intakes.
+    /// The jet curves of an air-breathing engine mode.
+    pub fn of(mode: &ose_data::EngineMode) -> Jet {
+        Jet {
+            vel_curve: mode.vel_curve.clone(),
+            atm_curve: mode.atm_curve.clone(),
+            flow_mult_cap: mode.flow_mult_cap,
+            flow_mult_cap_sharpness: mode.flow_mult_cap_sharpness,
+        }
+    }
+
+    /// Share of rated thrust at `mach` in air of `density` (kg/m^3), the original's `FlowMultiplier`
+    /// (`PartComponentModule_Engine.ModifyFlow`): Mach curve times density curve, and past `flowMultCap`
+    /// only `cap + excess / (sharpness + excess / cap)`, so a RAPIER near Mach 3.7 gets 4.4x its rated flow
+    /// rather than the curves' 8.5x. Nothing without oxygen or intakes.
     pub fn factor(&self, mach: f64, density: f64, oxygen: bool, intakes: bool) -> f64 {
         if !oxygen || !intakes || density <= 0.0 {
             return 0.0;
@@ -511,7 +535,14 @@ impl Jet {
             .as_ref()
             .map(|c| c.evaluate(density * JET_DENSITY_SCALE))
             .unwrap_or(1.0);
-        (v * a).max(0.0)
+        let mut flow = v * a;
+        if let Some(cap) = self.flow_mult_cap.filter(|c| *c > 0.0) {
+            if flow > cap {
+                let excess = flow - cap;
+                flow = cap + excess / (self.flow_mult_cap_sharpness + excess / cap);
+            }
+        }
+        flow.max(0.0)
     }
 }
 
@@ -680,6 +711,18 @@ pub struct Drive {
     pub pitch_rate_rad_s: f64,
     #[serde(default)]
     pub pitch_inertia_tm2: f64,
+    /// A level craft's centre of mass over where it rests on its springs, m, and how fast it moves, m/s.
+    #[serde(default)]
+    pub heave_m: f64,
+    #[serde(default)]
+    pub heave_rate_mps: f64,
+    /// Where a level craft's pitch rests on its gear, rad (KSP2's Stock04_Jet stands 2.7° nose down on its
+    /// short nose leg), and how far it can rotate its nose up on its main gear before its tail meets the
+    /// runway (18.0° for the jet, its engine scraping): from its parts' shapes (`Structure::sync_drive`).
+    #[serde(default)]
+    pub rest_pitch_rad: f64,
+    #[serde(default = "max_rotate_rad")]
+    pub max_pitch_rad: f64,
     /// Share of the motors' charge that was delivered (0..1).
     pub powered: f64,
 }
@@ -703,6 +746,10 @@ impl Default for Drive {
             pitch_rad: 0.0,
             pitch_rate_rad_s: 0.0,
             pitch_inertia_tm2: 0.0,
+            heave_m: 0.0,
+            heave_rate_mps: 0.0,
+            rest_pitch_rad: 0.0,
+            max_pitch_rad: MAX_ROTATE_RAD,
             powered: 1.0,
         }
     }
@@ -715,10 +762,19 @@ pub struct DriveWheel {
     pub torque_knm: Option<ose_data::Curve>,
     pub ec_per_s: f64,
     pub brake_knm: f64,
+    /// It steers (a steerable wheel with its steering on), the other way round (`SteeringInvert`), and, with
+    /// `AutoSteeringAdjust` off, at a set angle (degrees) and response.
     pub steers: bool,
+    #[serde(default)]
+    pub steer_invert: bool,
+    #[serde(default)]
+    pub steer_manual: Option<(f64, f64)>,
     /// Where it stands from the centre of mass, m (forward along the drive direction, right of it).
     #[serde(default)]
     pub at_m: [f64; 2],
+    /// How far its suspension is pushed in under the craft at rest, m (`static_sag`).
+    #[serde(default)]
+    pub sag_m: f64,
     /// Its tyre and response settings, and what it is doing.
     #[serde(default)]
     pub dynamics: ose_data::WheelDynamics,
@@ -728,68 +784,131 @@ pub struct DriveWheel {
 
 /// A plane on its main gear rotates its nose up at most this far, rad (its tail meets the runway).
 pub const MAX_ROTATE_RAD: f64 = 0.21;
-/// KSP2 run 21: a full stick turns the jet's nose up at this rate, rad/s², at `GROUND_ROTATE_REF_MPS`,
-/// scaling with dynamic pressure; below `GROUND_ROTATE_MIN_MPS` the elevators cannot lift the nose.
-pub const GROUND_ROTATE_ACCEL: f64 = 0.51;
-pub const GROUND_ROTATE_REF_MPS: f64 = 60.0;
+fn max_rotate_rad() -> f64 {
+    MAX_ROTATE_RAD
+}
+/// Below this speed a level craft's autopilot leaves its elevators alone on the ground, m/s.
 pub const GROUND_ROTATE_MIN_MPS: f64 = 20.0;
 
-/// A level craft rolling on its gear pitches its nose with the stick, as KSP2's Stock04_Jet does on the
-/// runway (run 21: full pitch-up at 60 m/s turns the nose up at 0.51 rad/s², about 13° in 0.95 s, and it
-/// flies): the pitch accelerates with the stick in proportion to the dynamic pressure against 60 m/s
-/// (the elevators' bite), from `GROUND_ROTATE_MIN_MPS`. With the stick released an attitude hold (SAS)
-/// stops the pitching; without one the nose settles back onto its wheel. The nose wheel holds it from
-/// going lower than level, the tail from going past `MAX_ROTATE_RAD`. Returns the pitch, rad.
-fn ground_pitch(p: &mut Powered, body: &Body, _flat: DVec3, up: DVec3, dt: f64) -> f64 {
+/// The share of its travel a wheel's suspension is pushed in under the craft at rest. KSP2's automatic
+/// spring (`Module_WheelSuspension.SuspensionSpringUpdate`) is sized for the load each wheel carries; on the
+/// stock jet at rest (strike taxi -geo, `taxi-wheels.csv`) the nose wheel hangs 0.019 m of its 0.09 below its
+/// collider and the Mk1 mains 0.066 of their 0.12: pushed in 0.071 and 0.054.
+/// How far above its `wheelCol` transform a wheel's `WheelCollider` sits (its `center`, along the part's +Y),
+/// m: strike taxi -geo `colliders.csv` for the two gears the stock jet carries. Wheels not captured yet
+/// (`None`) keep standing on their part's box.
+pub fn wheel_collider_centre(part_id: &str) -> Option<f64> {
+    match part_id {
+        "landinggear_0v_steerable" => Some(0.0675),
+        "landinggear_1v" => Some(0.12),
+        _ => None,
+    }
+}
+
+pub fn static_sag(part_id: &str) -> f64 {
+    match part_id {
+        "landinggear_0v_steerable" => 0.784,
+        _ => 0.45,
+    }
+}
+
+/// A level craft rolling on its gear pitches and bobs on its wheels' springs as the forces on it turn and
+/// lift it, as KSP2's rigid body does on its wheel colliders: the airflow's moment about the centre of mass
+/// (the elevators and wings, deflected by the stick), lift against weight, the push along the runway at the
+/// height of the centre of mass, and each wheel's spring, critically damped and pushed in by its share of
+/// the weight where the craft rests (`static_sag`). The nose comes up once they turn it up against the
+/// weight ahead of the main gear: the stock jet about a second after a full stick at 60 m/s, a craft with its
+/// mains far behind its centre of mass not at all. A wheel off the ground pushes nothing; the tail stops the
+/// nose at `Drive::max_pitch_rad`. An autopilot direction (pitch and heading, prograde ...) moves the
+/// stick. Returns the pitch, rad, and the stick (-1 .. 1, nose up) the control surfaces follow.
+fn ground_pitch(
+    p: &mut Powered,
+    body: &Body,
+    flat: DVec3,
+    up: DVec3,
+    thrust_kn: f64,
+    omega: f64,
+    dt: f64,
+) -> (f64, f64) {
     let speed = p.drive.speed_mps.abs();
-    let stick = if p.controlled {
-        (p.rotation_input.x + p.trim.x).clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let bite = if speed > GROUND_ROTATE_MIN_MPS {
-        (speed / GROUND_ROTATE_REF_MPS).powi(2).min(4.0)
-    } else {
-        0.0
-    };
-    let mut rate = p.drive.pitch_rate_rad_s;
-    let reach = GROUND_ROTATE_ACCEL * bite;
+    let (rest, top) = (
+        p.drive.rest_pitch_rad,
+        p.drive.max_pitch_rad.max(p.drive.rest_pitch_rad),
+    );
     let steered = !matches!(p.attitude, Attitude::Free | Attitude::Fixed(_));
-    let accel = if stick != 0.0 && bite > 0.0 {
-        GROUND_ROTATE_ACCEL * stick * bite
-    } else if steered && p.controlled {
-        // an autopilot direction (pitch and heading, prograde ...) steers the nose toward its pitch with
-        // the same elevator bite, a critically damped turn
-        let omega = if body.rotation_period_s > 0.0 {
-            std::f64::consts::TAU / body.rotation_period_s
-        } else {
-            0.0
-        };
+    let pilot = (p.rotation_input.x + p.trim.x).clamp(-1.0, 1.0);
+    let stick = if !p.controlled {
+        0.0
+    } else if pilot != 0.0 || !steered || speed <= GROUND_ROTATE_MIN_MPS {
+        pilot
+    } else {
+        // the autopilot's stick toward its pitch, critically damped
         let want = attitude_direction(p.attitude, p.r, p.v, omega)
             .dot(up)
             .clamp(-1.0, 1.0)
             .asin()
-            .clamp(0.0, MAX_ROTATE_RAD);
-        let k = 4.0;
-        ((want - p.drive.pitch_rad) * k * k - 2.0 * k * rate).clamp(-reach.max(1e-3), reach)
-    } else if p.attitude != Attitude::Free && p.controlled {
-        -rate / GROUND_YAW_HOLD_S
-    } else {
-        // weight brings the nose back down onto its wheel
-        -rate / GROUND_YAW_HOLD_S - p.drive.pitch_rad * 4.0
+            .clamp(rest, top);
+        ((want - p.drive.pitch_rad) * 4.0 - p.drive.pitch_rate_rad_s).clamp(-1.0, 1.0)
     };
-    rate += accel * dt;
-    let mut pitch = p.drive.pitch_rad + rate * dt;
-    if pitch <= 0.0 {
-        pitch = 0.0;
-        rate = rate.max(0.0);
-    } else if pitch >= MAX_ROTATE_RAD {
-        pitch = MAX_ROTATE_RAD;
-        rate = rate.min(0.0);
+    let g = body.mu / p.r.length_squared();
+    let m = p.mass_t;
+    if p.drive.wheels.is_empty() || m <= 0.0 {
+        return (p.drive.pitch_rad, stick);
     }
-    p.drive.pitch_rad = pitch;
-    p.drive.pitch_rate_rad_s = rate;
-    pitch
+    // each wheel's share of the weight where the craft rests, and its spring and damper
+    let shares = {
+        let (acc, pitch) = (p.drive.acceleration_mps2, p.drive.pitch_rad);
+        p.drive.acceleration_mps2 = [0.0, 0.0];
+        p.drive.pitch_rad = rest;
+        let s = p.drive.load_shares(m, g);
+        p.drive.acceleration_mps2 = acc;
+        p.drive.pitch_rad = pitch;
+        s
+    };
+    let axis = flat.cross(up).normalized();
+    let aero = p.aero_torque_knm.dot(axis);
+    let air = p.lift_kn + p.aero_drag_kn.unwrap_or(DVec3::ZERO);
+    // along the runway: the push that does not go into speeding the craft up (thrust and air less mass
+    // times acceleration) is the tyres', at the runway, the height of the centre of mass below it
+    let along = thrust_kn * p.facing.dot(flat) + air.dot(flat) - m * p.drive.acceleration_mps2[0];
+    let height = p.drive.cg_height_m.max(0.0);
+    let inertia = p.drive.pitch_inertia_tm2.max(1e-3);
+    // small steps: the springs are stiff
+    let n = 10;
+    let h = dt / n as f64;
+    let (mut z, mut vz) = (p.drive.heave_m, p.drive.heave_rate_mps);
+    let (mut th, mut w) = (p.drive.pitch_rad - rest, p.drive.pitch_rate_rad_s);
+    for _ in 0..n {
+        let mut lift = air.dot(up) - m * g;
+        let mut moment = aero - height * along;
+        for (wheel, share) in p.drive.wheels.iter().zip(&shares) {
+            let x = wheel.at_m[0];
+            let sag = wheel.sag_m.max(0.01);
+            let load = share * g;
+            let pushed = sag - (z + x * th);
+            if pushed <= 0.0 || load <= 0.0 {
+                continue;
+            }
+            let k = load / sag;
+            let c = 2.0 * (k * share).sqrt();
+            let push = (k * pushed - c * (vz + x * w)).max(0.0);
+            lift += push;
+            moment += push * x;
+        }
+        vz += lift / m * h;
+        z += vz * h;
+        w += moment / inertia * h;
+        th += w * h;
+        if th + rest >= top {
+            th = top - rest;
+            w = w.min(0.0);
+        }
+    }
+    p.drive.heave_m = z;
+    p.drive.heave_rate_mps = vz;
+    p.drive.pitch_rad = rest + th;
+    p.drive.pitch_rate_rad_s = w;
+    (rest + th, stick)
 }
 
 /// The horizontal direction of compass heading `heading_rad` (clockwise from north) at `r`.
@@ -840,6 +959,55 @@ pub const JUMP_PUSH_S: f64 = 0.286;
 /// takes some back before it moves: KSP2 trace run 14 (walk set to 0.8 m/s, run to 2.2) moves at 0.65 and
 /// 2.05 m/s, the same 0.15 m/s a 0.02 s tick, which is this friction coefficient times gravity times the tick.
 pub const KERBAL_GROUND_FRICTION: f64 = 0.765;
+/// How a Kerbal turns to face the way it walks (`MoveGroundKerbalCharacterStateHandler.ProcessOnGroundMoveRotate`,
+/// the installed eva_kerbal part's Data_Kerbal): toward `WalkRotateAngularSpeed` (800 deg/s) at
+/// `WalkRotateChangeAngularSpeed` (500 deg/s^2), the run's 1000 and 600, eased between them with the pace.
+pub const WALK_TURN_DEG_S: f64 = 800.0;
+pub const WALK_TURN_CHANGE_DEG_S2: f64 = 500.0;
+pub const RUN_TURN_DEG_S: f64 = 1000.0;
+pub const RUN_TURN_CHANGE_DEG_S2: f64 = 600.0;
+
+/// A Kerbal's forward, level about `up`, turned toward `want` as KSP2's `ProcessRotateUsingAngularVelocity`
+/// does: the turn rate approaches `max` at `change` a second, never past the remaining angle. Returns the new
+/// forward and turn rate.
+pub fn turn_kerbal(
+    forward: DVec3,
+    want: DVec3,
+    up: DVec3,
+    rate_rad_s: f64,
+    max_rad_s: f64,
+    change_rad_s2: f64,
+    dt: f64,
+) -> (DVec3, f64) {
+    let angle = forward.dot(want).clamp(-1.0, 1.0).acos();
+    // KSP2's `RotateDesiredDirectionEqualAngle` threshold (0.999998 on the dot product)
+    if forward.dot(want) >= 0.999998 || dt <= 0.0 {
+        return (want, 0.0);
+    }
+    let rate = if rate_rad_s < max_rad_s {
+        (rate_rad_s + change_rad_s2 * dt).min(max_rad_s)
+    } else {
+        (rate_rad_s - change_rad_s2 * dt).max(max_rad_s)
+    };
+    let rate = rate.min(angle / dt);
+    // about up (the fallback axis when it faces straight away)
+    let axis = forward.cross(want);
+    let sign = if axis.length() > 1e-9 && axis.dot(up) < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let turned = rotate(forward, up * (sign * rate), dt);
+    let level = (turned - up * turned.dot(up)).normalized();
+    (level, rate)
+}
+
+/// The level part of `v` about `up`, or `None` when `v` points (near) along `up`.
+fn level_of(v: DVec3, up: DVec3) -> Option<DVec3> {
+    let l = v - up * v.dot(up);
+    (l.length() > 1e-6).then(|| l.normalized())
+}
+
 /// How fast the attitude hold stops a rolling craft's yaw, s (a stability-assist time constant).
 pub const GROUND_YAW_HOLD_S: f64 = 0.25;
 
@@ -865,6 +1033,8 @@ pub struct Atmo {
     pub pressure_kpa: Curve,
     pub temperature_k: Curve,
     pub molar_mass: f64,
+    /// `atmosphereAdiabaticIndex`: 1.4 for Kerbin's and Laythe's air, 1.2 for Eve's and Duna's, 1.43 for Jool's.
+    pub adiabatic_index: f64,
 }
 
 impl Atmo {
@@ -875,13 +1045,20 @@ impl Atmo {
             self.pressure_kpa.evaluate(alt_m).max(0.0)
         }
     }
-    /// Speed of sound, m/s (ideal diatomic gas).
+    /// Speed of sound, m/s: `AeroUtilities.GetSoundSpeed`, sqrt(adiabatic index x pressure / density), which for
+    /// the ideal gas is sqrt(index x R x T / M) with the body's own index (it was 1.4 everywhere: 8% fast on Eve,
+    /// Duna and Jool, so Mach, drag and heating were read too low there).
     pub fn speed_of_sound(&self, alt_m: f64) -> f64 {
         let t = self.temperature_k.evaluate(alt_m.min(self.depth_m));
-        if t <= 0.0 || self.molar_mass <= 0.0 {
+        // none in air thinner than 1e-7 kg/m^3 (Kerbin's top 400 m): no Mach there, so no re-entry heat
+        if t <= 0.0
+            || self.molar_mass <= 0.0
+            || self.pressure_kpa(alt_m) <= 0.0
+            || self.density(alt_m) <= 1e-7
+        {
             return 0.0;
         }
-        (1.4 * IDEAL_GAS_CONSTANT * t / self.molar_mass).sqrt()
+        (self.adiabatic_index * IDEAL_GAS_CONSTANT * t / self.molar_mass).sqrt()
     }
 
     pub fn density(&self, alt_m: f64) -> f64 {
@@ -1148,6 +1325,7 @@ impl Powered {
             eva_hop: false,
             eva_sprint: 0.0,
             eva_push_s: 0.0,
+            eva_turn_rad_s: 0.0,
             eva_water: None,
             eva_camera: None,
             eva_align: false,
@@ -2135,14 +2313,22 @@ pub fn integrate_with_propulsion(
                 + by * allocation.force_kn.y
                 + bz * allocation.force_kn.z;
         }
+        // a Kerbal stands upright and keeps facing the way it last faced (KSP2 turns its rigidbody only
+        // toward where it walks); a craft's heading lives in its drive instead
+        let kerbal_forward = p
+            .walker
+            .then(|| level_of(vessel_top(p), p.r.normalized()))
+            .flatten();
         p.own_top = DVec3::ZERO;
+        let mut ground_stick = None;
         if !p.tipped {
             p.facing = if p.level {
                 // a plane rolls along its heading and, fast enough for the elevators to bite, rotates its
                 // nose up toward the commanded pitch (as far as its tail clears the runway)
                 let up = p.r.normalized();
                 let flat = heading_dir(p.r, p.drive.heading_rad);
-                let pitch = ground_pitch(p, body, flat, up, dt);
+                let (pitch, stick) = ground_pitch(p, body, flat, up, thrust_kn, omega, dt);
+                ground_stick = Some(stick);
                 (flat * pitch.cos() + up * pitch.sin()).normalized()
             } else if p.walker {
                 p.r.normalized()
@@ -2151,13 +2337,40 @@ pub fn integrate_with_propulsion(
                 settle_toward(p.facing, ground_normal(body, terrain, p.r, ut), dt)
             };
         }
+        if let Some(forward) = kerbal_forward {
+            let up = p.r.normalized();
+            p.own_top = match walk_dir {
+                Some(want) => {
+                    let s = p.eva_sprint.clamp(0.0, 1.0);
+                    let max = WALK_TURN_DEG_S + (RUN_TURN_DEG_S - WALK_TURN_DEG_S) * s;
+                    let change = WALK_TURN_CHANGE_DEG_S2
+                        + (RUN_TURN_CHANGE_DEG_S2 - WALK_TURN_CHANGE_DEG_S2) * s;
+                    let (f, rate) = turn_kerbal(
+                        forward,
+                        want,
+                        up,
+                        p.eva_turn_rad_s,
+                        max.to_radians(),
+                        change.to_radians(),
+                        dt,
+                    );
+                    p.eva_turn_rad_s = rate;
+                    f
+                }
+                None => {
+                    p.eva_turn_rad_s = 0.0;
+                    forward
+                }
+            };
+        }
         p.angvel = DVec3::ZERO;
         // on the ground the control surfaces still follow the pilot's keys (they can be checked before
         // take-off)
         let i = p.rotation_input + p.trim;
         let top = vessel_top(p);
         let right = p.facing.cross(top);
-        p.steer_cmd = right * i.x.clamp(-1.0, 1.0) - top * i.y.clamp(-1.0, 1.0)
+        p.steer_cmd = right * ground_stick.unwrap_or(i.x).clamp(-1.0, 1.0)
+            - top * i.y.clamp(-1.0, 1.0)
             + p.facing * i.z.clamp(-1.0, 1.0);
     } else {
         // Up is the stability hold a flight starts in (SAS on, as the original's Stability Assist): the
@@ -2350,8 +2563,13 @@ pub fn integrate_with_propulsion(
                     walk_dir.map(|d| d * (pace * p.throttle.min(1.0) * JUMP_RUN_MULTIPLIER));
                 p.landed = false;
                 p.eva_push_s = JUMP_PUSH_S;
-                p.v = omega_v.cross(p.r) + ahead.unwrap_or(DVec3::ZERO);
-                p.r = p.r + up * 0.01;
+                // it leaves from where the turning ground carries it this tick, as every other path here does
+                // (left behind, on Kerbin it would take off 3.5 m from where it stood, under the ground's slope)
+                let (s, c) = (omega * dt).sin_cos();
+                let turn = |v: DVec3| DVec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+                p.r = turn(p.r + up * 0.01);
+                p.own_top = turn(p.own_top);
+                p.v = omega_v.cross(p.r) + turn(ahead.unwrap_or(DVec3::ZERO));
                 return out;
             }
             // on wheels: drive along the ground (a level craft along its nose, pushed by its engines too)
@@ -2414,6 +2632,12 @@ pub fn integrate_with_propulsion(
             let ang = omega * dt;
             let (s, c) = ang.sin_cos();
             p.r = DVec3::new(p.r.x * c - p.r.y * s, p.r.x * s + p.r.y * c, p.r.z);
+            // a Kerbal's heading turns with the ground under it
+            p.own_top = DVec3::new(
+                p.own_top.x * c - p.own_top.y * s,
+                p.own_top.x * s + p.own_top.y * c,
+                p.own_top.z,
+            );
             rolling = DVec3::new(
                 rolling.x * c - rolling.y * s,
                 rolling.x * s + rolling.y * c,
@@ -2513,6 +2737,11 @@ pub fn integrate_with_propulsion(
         .flatten()
     {
         p.r = previous_r + (p.r - previous_r) * hit;
+        // a Kerbal lands facing the way it faced in the air, upright
+        let kerbal_forward = p
+            .walker
+            .then(|| level_of(vessel_top(p), p.r.normalized()))
+            .flatten();
         let hit_ut = ut + dt * hit;
         let ground = support_radius(p.walker, body, terrain, p.r, hit_ut);
         let v_surf = p.v - omega_v.cross(p.r);
@@ -2583,7 +2812,9 @@ pub fn integrate_with_propulsion(
         let rolling = turn(rolling);
         p.v = omega_v.cross(p.r) + rolling;
         p.landed = true;
-        p.own_top = DVec3::ZERO;
+        p.own_top = kerbal_forward
+            .and_then(|f| level_of(turn(f), p.r.normalized()))
+            .unwrap_or(DVec3::ZERO);
         p.eva_hop = false;
         p.eva_push_s = 0.0;
         p.angvel = DVec3::ZERO;
@@ -2608,12 +2839,13 @@ pub fn integrate_with_propulsion(
     if let Some(deck) = p.deck.filter(|_| p.walker && !p.landed) {
         if p.r.length() <= deck.radius_m {
             let up = p.r.normalized();
+            let forward = level_of(vessel_top(p), up);
             let v_rel = p.v - deck.v;
             p.r = up * deck.radius_m;
             p.v = deck.v;
             p.facing = up;
             p.landed = true;
-            p.own_top = DVec3::ZERO;
+            p.own_top = forward.unwrap_or(DVec3::ZERO);
             p.eva_hop = false;
             p.eva_push_s = 0.0;
             p.angvel = DVec3::ZERO;
@@ -3242,6 +3474,51 @@ mod tests {
         );
     }
 
+    /// `PartComponentModule_Engine.ModifyFlow` soft-caps the jet curves' flow multiplier at the mode's
+    /// `flowMultCap`: the stock RAPIER's curves give 8.5x near Mach 3.7 at sea-level density, KSP2 4.43x.
+    #[test]
+    fn jet_flow_is_soft_capped_at_the_modes_flow_mult_cap() {
+        let parts: Vec<ose_data::PartDef> =
+            serde_json::from_str(include_str!("../../../assets/own/parts-catalog.json")).unwrap();
+        let mode = |part: &str, id: &str| {
+            parts
+                .iter()
+                .find(|p| p.id == part)
+                .and_then(|p| p.engines.iter().find(|e| e.id == id))
+                .cloned()
+                .unwrap()
+        };
+        let rapier = mode("engine_1v_methane-methalox_rapier", "Air Breathing");
+        assert_eq!(rapier.flow_mult_cap, Some(3.0));
+        let jet = Jet::of(&rapier);
+        let sea = 1.0 / JET_DENSITY_SCALE;
+        let raw = Jet {
+            flow_mult_cap: None,
+            ..jet.clone()
+        }
+        .factor(3.7, sea, true, true);
+        assert!(raw > 8.0, "{raw}");
+        let excess = raw - 3.0;
+        let want = 3.0 + excess / (2.0 + excess / 3.0);
+        assert!((jet.factor(3.7, sea, true, true) - want).abs() < 1e-12);
+        // below the cap nothing changes; uncapped modes (the Panther's Dry) keep the curves' value
+        assert_eq!(jet.factor(0.0, sea, true, true), raw_at(&jet, 0.0, sea));
+        let dry = mode("engine_1v_turbofan_methane_panther", "Dry");
+        assert_eq!(dry.flow_mult_cap, None);
+        let wheesley = Jet::of(&mode("engine_1v_turbofan_methane_wheesley", "Cruise"));
+        for m in [0.0, 0.3, 0.6, 0.9] {
+            assert!(wheesley.factor(m, sea, true, true) <= 1.0 + 1e-12);
+        }
+    }
+
+    fn raw_at(jet: &Jet, mach: f64, density: f64) -> f64 {
+        Jet {
+            flow_mult_cap: None,
+            ..jet.clone()
+        }
+        .factor(mach, density, true, true)
+    }
+
     fn kerbin() -> Body {
         let mu = 1.00034160493135 * G0 * 600_000.0 * 600_000.0;
         Body {
@@ -3285,6 +3562,7 @@ mod tests {
             pressure_kpa: Curve { keys },
             temperature_k: Curve { keys: tkeys },
             molar_mass: 0.0289644,
+            adiabatic_index: 1.4,
         }
     }
 

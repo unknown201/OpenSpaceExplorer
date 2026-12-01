@@ -121,10 +121,38 @@ def positions(doc: dict, binary: bytes, accessor: int) -> list[tuple[float, floa
     return out
 
 
-def model_points(data: bytes, engine: bool = False) -> list[tuple[float, float, float]]:
-    """Every mesh vertex of the part's model, in the glTF root frame (an engine's without its prefab shroud)."""
+def rest_pose(doc: dict, binary: bytes) -> dict[int, dict]:
+    """Node transforms of the part's resting animation, first key: a part whose rig is posed by an animation
+    (the Wheesley's reverser rig holds its whole model turned a quarter round in the file and stands it
+    upright in its `..._closed` clip) is measured as it stands in flight, not as the file leaves it."""
+    clips = [a for a in doc.get("animations", []) if (a.get("name") or "").lower().endswith("closed")]
+    if not clips:
+        return {}
+    clip = clips[0]
+    pose: dict[int, dict] = {}
+    for ch in clip["channels"]:
+        sampler = clip["samplers"][ch["sampler"]]
+        acc = doc["accessors"][sampler["output"]]
+        if "bufferView" not in acc or acc["componentType"] != 5126:
+            continue
+        view = doc["bufferViews"][acc["bufferView"]]
+        width = {"translation": 3, "scale": 3, "rotation": 4}.get(ch["target"]["path"])
+        if not width:
+            continue
+        base = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        value = list(struct.unpack_from(f"<{width}f", binary, base))
+        pose.setdefault(ch["target"]["node"], {})[ch["target"]["path"]] = value
+    return pose
+
+
+def model_points(data: bytes, engine: bool = False, posed: bool = False) -> list[tuple[float, float, float]]:
+    """Every mesh vertex of the part's model, in the glTF root frame (an engine's without its prefab shroud);
+    `posed`, with the model in its resting pose (`rest_pose`)."""
     doc, binary = read_glb(data)
-    nodes = doc.get("nodes", [])
+    nodes = [dict(n) for n in doc.get("nodes", [])]
+    for i, trs in (rest_pose(doc, binary) if posed else {}).items():
+        nodes[i].pop("matrix", None)
+        nodes[i].update(trs)
     roots = doc["scenes"][doc.get("scene", 0)]["nodes"]
     pts: list[tuple[float, float, float]] = []
     eye = [[1 if i == j else 0 for j in range(4)] for i in range(4)]
@@ -201,8 +229,12 @@ def main() -> int:
             continue
         hull = hull_points(pts, dirs)
         if not agrees(hull, part.get("bounds")):
-            disagree.append(pid)
-            continue
+            # a model the file leaves turned out of its flight pose stands in it in its resting clip
+            posed = model_points(data, engine=pid.startswith("engine_"), posed=True)
+            hull = hull_points(posed, dirs) if len(posed) >= 4 else hull
+            if not agrees(hull, part.get("bounds")):
+                disagree.append(pid)
+                continue
         hulls[pid] = hull
     args.out.write_text(json.dumps(hulls, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
     print(f"{len(hulls)} hulls -> {args.out}")

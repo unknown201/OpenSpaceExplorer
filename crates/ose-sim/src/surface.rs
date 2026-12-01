@@ -191,19 +191,22 @@ pub fn inverse_effective_mass(
 pub const LEG_FRICTION_LIMIT: f64 = 1.0;
 pub const LEG_FRICTION_ADHERENT_MPS: f64 = 0.1;
 
-/// Implicit spring/damper force. Travel and supported mass set a provisional 2g-at-full-travel spring.
+/// Implicit spring/damper force, critically damped: a spring that carries `mass` pushed in `sag` of its
+/// `travel` (KSP2's automatic spring, `Module_WheelSuspension.SuspensionSpringUpdate`, is sized from the
+/// mass each wheel carries).
 pub fn suspension_force(
     compression: f64,
     speed: f64,
     travel: f64,
+    sag: f64,
     mass: f64,
     gravity: f64,
     dt: f64,
 ) -> f64 {
-    if compression <= 0.0 || travel <= 0.0 || mass <= 0.0 {
+    if compression <= 0.0 || travel <= 0.0 || sag <= 0.0 || mass <= 0.0 {
         return 0.0;
     }
-    let k = 2.0 * mass * gravity.max(0.1) / travel;
+    let k = mass * gravity.max(0.1) / sag;
     let c = 2.0 * (k * mass).sqrt();
     ((k * compression.min(travel) - c * speed) / (1.0 + c * dt / mass + k * dt * dt / mass))
         .max(0.0)
@@ -245,6 +248,30 @@ impl Structure {
         let up = p.r.normalized();
         let gravity = body.mu / p.r.length_squared();
         let omega = p.angvel + p.facing * p.roll_rate;
+        // each wheel's share of the craft where it rests (`Drive::load_shares`, no acceleration), in the
+        // order the drive lists its wheels
+        let rest_shares = {
+            let mut d = p.drive.clone();
+            d.acceleration_mps2 = [0.0, 0.0];
+            d.pitch_rad = d.rest_pitch_rad;
+            d.load_shares(p.mass_t, gravity)
+        };
+        let drive_wheels: Vec<usize> = (0..self.rigid.len())
+            .filter(|&i| {
+                self.rigid.present[i]
+                    && self.gear_out[i]
+                    && self.gear_defs[i]
+                        .as_ref()
+                        .is_some_and(|g| !g.leg && g.radius_m > 0.0)
+            })
+            .collect();
+        let wheel_share = |i: usize| {
+            (drive_wheels.len() == rest_shares.len())
+                .then(|| drive_wheels.iter().position(|&k| k == i))
+                .flatten()
+                .map(|k| rest_shares[k])
+                .filter(|s| *s > 0.0)
+        };
         let gear_count = (0..self.rigid.len())
             .filter(|&i| {
                 self.rigid.present[i]
@@ -406,17 +433,33 @@ impl Structure {
                             -half.y * lowest(nl.y),
                             -half.z * lowest(nl.z),
                         );
+                    // a wheel stands on its collider's rim, under its hub along the ground's normal
+                    let bottom = if self.is_wheel(i) {
+                        self.wheel_hub(i) - nl * gear.radius_m
+                    } else {
+                        bottom
+                    };
                     let arm = world(frame, bottom - mass.centre_m);
                     let foot = p.r + arm;
                     let compression =
                         (solid_radius(body, terrain, foot, ut) - foot.length()).max(0.0);
                     self.suspension_compression_m[i] = compression.min(gear.suspension_m);
                     let speed = (p.v + omega.cross(arm) - spin(body).cross(foot)).dot(n);
+                    // a wheel's spring carries its share of the craft where it rests, pushed in as far as
+                    // KSP2's sits (`flight::static_sag`); a leg's settles at half its travel under an even share
+                    let (sprung, sag) = match (gear.leg, wheel_share(i)) {
+                        (false, Some(share)) => (
+                            share,
+                            gear.suspension_m * crate::flight::static_sag(&self.part_ids[i]),
+                        ),
+                        _ => (mass.mass_t / gear_count as f64, 0.5 * gear.suspension_m),
+                    };
                     let force = n * suspension_force(
                         compression,
                         speed,
                         gear.suspension_m,
-                        mass.mass_t / gear_count as f64,
+                        sag,
+                        sprung,
                         gravity,
                         dt,
                     );
@@ -439,6 +482,40 @@ impl Structure {
                         slide * (-(mu * load).min(stop) / slide_mps)
                     } else {
                         DVec3::ZERO
+                    };
+                    // a wheel's tyre in the flight step (on the ground the drive runs it): the same tyre
+                    // (`DriveWheel::tyre_step`) at its own contact, under the load its spring carries
+                    let k = drive_wheels.iter().position(|&k| k == i);
+                    let grip = match k {
+                        Some(k)
+                            if !gear.leg
+                                && !p.landed
+                                && load > 0.0
+                                && drive_wheels.len() == p.drive.wheels.len() =>
+                        {
+                            let up = n;
+                            let ahead = p.facing - up * p.facing.dot(up);
+                            let ahead = if ahead.length() > 1e-6 {
+                                ahead.normalized()
+                            } else {
+                                p.drive.direction(foot)
+                            };
+                            let right = ahead.cross(up).normalized();
+                            let ground = crate::wheels::TyreGround {
+                                throttle: p.drive.throttle.clamp(-1.0, 1.0)
+                                    * p.drive.powered.clamp(0.0, 1.0),
+                                steer: p.drive.steer,
+                                brakes: p.drive.brakes,
+                                g: gravity,
+                                gee: gravity / ose_data::G0,
+                                slope_acc: [0.0, 0.0],
+                            };
+                            let vb = [foot_v.dot(ahead), foot_v.dot(right)];
+                            let (f, _) =
+                                p.drive.wheels[k].tyre_step(&ground, vb, load / gravity, dt);
+                            ahead * f[0] + right * f[1]
+                        }
+                        _ => grip,
                     };
                     if compression > 0.0 {
                         p.ground_contact = true;
@@ -1235,6 +1312,7 @@ mod tests {
             retractable: true,
             starts_extended: true,
             extended: None,
+            extended_cube: None,
             radius_m: 0.0,
             motor: None,
             brake_torque_knm: 0.0,
@@ -1300,10 +1378,10 @@ mod tests {
     }
     #[test]
     fn suspension_damps_compression_and_cannot_pull_on_ground() {
-        let spring = suspension_force(0.5, 0.0, 1.0, 2.0, 10.0, 0.02);
+        let spring = suspension_force(0.5, 0.0, 1.0, 0.5, 2.0, 10.0, 0.02);
         assert!(spring > 0.0 && spring < 20.0);
-        assert!(suspension_force(0.5, -2.0, 1.0, 2.0, 10.0, 0.02) > spring);
-        assert_eq!(suspension_force(0.5, 100.0, 1.0, 2.0, 10.0, 0.02), 0.0);
-        assert_eq!(suspension_force(0.0, -10.0, 1.0, 2.0, 10.0, 0.02), 0.0);
+        assert!(suspension_force(0.5, -2.0, 1.0, 0.5, 2.0, 10.0, 0.02) > spring);
+        assert_eq!(suspension_force(0.5, 100.0, 1.0, 0.5, 2.0, 10.0, 0.02), 0.0);
+        assert_eq!(suspension_force(0.0, -10.0, 1.0, 0.5, 2.0, 10.0, 0.02), 0.0);
     }
 }

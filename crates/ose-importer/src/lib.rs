@@ -845,6 +845,13 @@ pub fn part(v: &Value, cov: &mut Coverage) -> PartDef {
                                     .is_some_and(|a| a.iter().any(|i| i["name"] == "IntakeAir")),
                                 vel_curve: b(em, "useVelCurve").then(|| curve(&em["velCurve"])),
                                 atm_curve: b(em, "useAtmCurve").then(|| curve(&em["atmCurve"])),
+                                // the authored float maximum means no cap
+                                flow_mult_cap: em["flowMultCap"]
+                                    .as_f64()
+                                    .filter(|c| *c > 0.0 && *c < 1e30),
+                                flow_mult_cap_sharpness: em["flowMultCapSharpness"]
+                                    .as_f64()
+                                    .unwrap_or(2.0),
                                 response: b(em, "useEngineResponseTime").then(|| {
                                     ose_data::EngineResponse {
                                         acceleration_per_s: f(em, "engineAccelerationSpeed"),
@@ -982,6 +989,11 @@ pub fn part(v: &Value, cov: &mut Coverage) -> PartDef {
             retractable: deployable.is_some_and(|d| d.0) && extended.is_some(),
             starts_extended: deployable.is_none_or(|d| d.1) || extended.is_none(),
             extended: if deployable.is_some() { extended } else { None },
+            extended_cube: drag_cubes
+                .iter()
+                .find(|d| d.name == "EXTENDED")
+                .filter(|_| deployable.is_some())
+                .cloned(),
             radius_m: wheel_radius,
             motor: motor.clone(),
             brake_torque_knm: brake_torque,

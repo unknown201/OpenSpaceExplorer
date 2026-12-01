@@ -766,6 +766,10 @@ pub struct LandingGear {
     pub starts_extended: bool,
     /// Its shape folded out (the `EXTENDED` drag cube), when it folds.
     pub extended: Option<PartBounds>,
+    /// That `EXTENDED` drag cube itself: a wheel folded out drags and heats with it (`Module_WheelDeployment`
+    /// weights the cubes by how far out it is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extended_cube: Option<DragCube>,
     /// Wheel radius, m (`Data_WheelBase.Radius`).
     #[serde(default)]
     pub radius_m: f64,
@@ -1055,6 +1059,14 @@ pub struct EngineMode {
     pub vel_curve: Option<Curve>,
     #[serde(default)]
     pub atm_curve: Option<Curve>,
+    /// `flowMultCap`: past it the jet curves' flow multiplier only creeps up,
+    /// `cap + excess / (flowMultCapSharpness + excess / cap)` (`PartComponentModule_Engine.ModifyFlow`).
+    /// `None` when uncapped (the authored float maximum). The RAPIER's is 3, the Whiplash's 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_mult_cap: Option<f64>,
+    /// `flowMultCapSharpness` (2 on every stock jet).
+    #[serde(default = "flow_cap_sharpness_default")]
+    pub flow_mult_cap_sharpness: f64,
     /// How fast the engine follows the throttle (`useEngineResponseTime`); `None` follows it at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response: Option<EngineResponse>,
@@ -1114,6 +1126,10 @@ fn yes() -> bool {
 
 fn ignition_default() -> f64 {
     0.1
+}
+
+fn flow_cap_sharpness_default() -> f64 {
+    2.0
 }
 
 /// An engine that lags its throttle, as Module_Engine does with `useEngineResponseTime`: each tick the
