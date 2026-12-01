@@ -10375,6 +10375,16 @@ impl App {
                 String::new()
             },
         );
+        if let Some(t) = self.doc.get_element_by_id("vab-asm-stats") {
+            let stats = vab::assembly_stats(
+                &self.editor.craft,
+                &self.catalog,
+                self.editor.dry_mass_t(&self.catalog),
+                &readout(&|r| r.twr_asl),
+                &readout(&|r| r.start_mass_t),
+            );
+            t.set_inner_html(&vab::assembly_stats_html(&stats));
+        }
         if let Some(list) = self.doc.get_element_by_id("vab-flaws") {
             let html: String = flaws
                 .iter()
