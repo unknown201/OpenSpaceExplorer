@@ -34,6 +34,10 @@ namespace OpenSpaceExplorer.Validation
     //             coast throttle cut 12 s; brake brakes on until under 0.2 m/s (20 s at most); taxi brakes off,
     //             full throttle to 10 m/s; steer throttle cut, SAS off, wheel steering full right 10 s while it
     //             coasts; stop steering centred, brakes on 8 s.
+    //   truck   the stock Stock09_Truck (craft-truck.json, KSP2's "Crater Crusher": 8 truck wheels, 12.9 t) on Runway_1,
+    //           wheel motors only, with every wheel logged (taxi-wheels.csv) and its geometry (taxi-geometry.csv):
+    //           settle 5 s brakes on; drive full wheel throttle 15 s; coast 3 s; brake 8 s; turn half throttle,
+    //           full right steering 10 s; release 3 s; stop brakes on 5 s (the rover schedule of T16, run 8).
     //   stack   the drop stack (craft-drop-stack.json: pod, tanks, Swivel) set down upright on Runway_1 at 4 m/s.
     // Only inputs and action groups are used; physics is never modified.
     public static class GroundStrike
@@ -97,7 +101,7 @@ namespace OpenSpaceExplorer.Validation
             }
         }
 
-        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : "craft-jet.json";
+        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : "craft-jet.json";
 
         // Contacts of one part with anything that has no rigidbody (terrain, runway, buildings).
         public sealed class ContactLog : MonoBehaviour
@@ -261,10 +265,10 @@ namespace OpenSpaceExplorer.Validation
                 {
                     w.WriteLine("t,phase,parts,srf_speed,vspeed,over_ground_m,pitch_deg,roll_deg,heading_deg,in_pitch,situation");
                     StreamWriter ww = null;
-                    if (mode == "taxi")
+                    if (mode == "taxi" || mode == "truck")
                     {
                         ww = new StreamWriter(Path.Combine(dir, "out", "taxi-wheels.csv"), false);
-                        ww.WriteLine("t,phase,index,wheel,grounded,load_n,forward_slip,sideways_slip,rpm,motor_torque,brake_torque,steer_deg,travel_m,suspension_m,radius_m,throttle,wheel_steer,brakes,thrust_kn");
+                        ww.WriteLine("t,phase,index,wheel,grounded,load_n,forward_slip,sideways_slip,rpm,motor_torque,brake_torque,steer_deg,travel_m,suspension_m,radius_m,throttle,wheel_steer,brakes,thrust_kn,ec_units,drive_input,max_drive_torque,res_fraction,motor_state");
                     }
                     pw.WriteLine("t,lost_id");
                     double last = double.NegativeInfinity;
@@ -298,15 +302,28 @@ namespace OpenSpaceExplorer.Validation
                             foreach (var part in v.SimulationObject.PartOwner.Parts)
                                 if (part.TryGetModuleData<PartComponentModule_Engine, Data_Engine>(out var de)) thrust += de.FinalThrustValue;
                             string brakes = v.GetActionGroupState(KSPActionGroup.Brakes).ToString();
+                            // electric charge aboard, and each wheel motor's input, torque and the share of its
+                            // power request delivered (KSP2's PartComponentModule_WheelMotor.CheckMotorState)
+                            var ecId = G.ResourceDefinitionDatabase.GetResourceIDFromName("ElectricCharge");
+                            double ec = 0;
+                            var byIndex = new Dictionary<int, PartComponent>();
+                            foreach (var (pi, pc, _) in Parts(v))
+                            {
+                                byIndex[pi] = pc;
+                                if (pc.PartResourceContainer != null) ec += pc.PartResourceContainer.GetResourceStoredUnits(ecId);
+                            }
                             foreach (var (i, wc) in Wheels(v))
                             {
+                                string motor = ",,,";
+                                if (byIndex.TryGetValue(i, out var wp) && wp.TryGetModuleData<PartComponentModule_WheelMotor, Data_WheelMotor>(out var dm))
+                                    motor = F(dm.DriveInput) + "," + F(dm.MaxDriveTorque) + "," + F(dm.ResourceFractionOutput) + "," + dm.MotorDriveState;
                                 bool grounded = wc.GetGroundHit(out var hit);
                                 wc.GetWorldPose(out var pos, out _);
                                 var top = wc.transform.TransformPoint(wc.center);
                                 ww.WriteLine(string.Join(",", new[] { F(t), phase, i.ToString(Inv), wc.name, grounded ? "1" : "0",
                                     F(grounded ? hit.force : 0), F(grounded ? hit.forwardSlip : 0), F(grounded ? hit.sidewaysSlip : 0), F(wc.rpm),
                                     F(wc.motorTorque), F(wc.brakeTorque), F(wc.steerAngle), F((top - pos).magnitude), F(wc.suspensionDistance), F(wc.radius),
-                                    F(v.flightCtrlState.mainThrottle), F(v.flightCtrlState.wheelSteer), brakes, F(thrust) }));
+                                    F(v.flightCtrlState.mainThrottle), F(v.flightCtrlState.wheelSteer), brakes, F(thrust), F(ec), motor }));
                             }
                         }
                     }
@@ -331,6 +348,40 @@ namespace OpenSpaceExplorer.Validation
                 yield return new WaitForSeconds(1f);
                 Attach(G.ViewController.GetActiveSimVessel());
                 yield return new WaitForSeconds(11f);
+            }
+            else if (mode == "truck")
+            {
+                // the stock Stock09_Truck (KSP2's "Crater Crusher") on Runway_1, its wheel motors only (never
+                // staged: its two Terriers stay off), the rover schedule of trace T16 (run 8)
+                input.OverrideInputThrottleCutoff(true);
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("settle");
+                yield return new WaitForSeconds(5f);
+                Geometry(G.ViewController.GetActiveSimVessel(), dir);
+                SetGroup(KSPActionGroup.Brakes, false);
+                InputHolder.WheelThrottle = 1f;
+                Phase("drive");
+                yield return new WaitForSeconds(15f);
+                InputHolder.WheelThrottle = 0f;
+                Phase("coast");
+                yield return new WaitForSeconds(3f);
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("brake");
+                yield return new WaitForSeconds(8f);
+                SetGroup(KSPActionGroup.Brakes, false);
+                InputHolder.WheelThrottle = 0.5f;
+                InputHolder.WheelSteer = 1f;
+                Phase("turn");
+                yield return new WaitForSeconds(10f);
+                InputHolder.WheelThrottle = 0f;
+                InputHolder.WheelSteer = 0f;
+                Phase("release");
+                yield return new WaitForSeconds(3f);
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("stop");
+                yield return new WaitForSeconds(5f);
+                InputHolder.WheelThrottle = null;
+                InputHolder.WheelSteer = null;
             }
             else if (mode == "taxi")
             {
