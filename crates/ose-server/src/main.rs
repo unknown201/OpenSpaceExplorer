@@ -589,6 +589,7 @@ fn catalog_from(defs: &[CelestialBody]) -> Vec<BodyInfo> {
                 mean_anomaly_at_epoch_rad: o.mean_anomaly_at_epoch_rad,
                 epoch_s: o.epoch_s,
             }),
+            max_terrain_height_m: b.max_terrain_height_m,
         })
         .collect()
 }
@@ -1014,12 +1015,55 @@ fn step_once(sim: &Shared) {
 fn maintain_registry(s: &Shared) {
     let mut u = s.universe.lock().expect("sim lock");
     let mut list = s.vessels.lock().expect("vessels lock");
+    // the parts each vessel lost, for the players' flight reports (KSP2's travel log part events)
+    let mut lost: Vec<(u64, Vec<ose_net::PartLossInfo>)> = Vec::new();
+    for (e, how, part, other) in u.take_part_losses() {
+        let Some(&(_, id, _)) = list.iter().find(|v| v.0 == e) else {
+            continue;
+        };
+        let kind = match how {
+            ose_sim::structure::PartLoss::Crashed(_) => ose_net::PartLossKind::Crashed,
+            ose_sim::structure::PartLoss::Overheated(_) => ose_net::PartLossKind::Overheated,
+            ose_sim::structure::PartLoss::JointBroken(..) => ose_net::PartLossKind::JointBroken,
+        };
+        let info = ose_net::PartLossInfo { kind, part, other };
+        match lost.iter_mut().find(|l| l.0 == id) {
+            Some(l) => l.1.push(info),
+            None => lost.push((id, vec![info])),
+        }
+    }
     for (from, debris) in u.take_broken_off() {
         let owner = list.iter().find(|v| v.0 == from).and_then(|v| v.2);
         let id = s.new_vessel_id(&list);
         list.push((debris, id, owner));
     }
     list.retain(|&(e, _, _)| u.vessel(e).is_some());
+    let ut = u.ut();
+    drop(list);
+    drop(u);
+    if lost.is_empty() {
+        return;
+    }
+    let players: Vec<u64> = s
+        .playing
+        .lock()
+        .expect("playing lock")
+        .iter()
+        .copied()
+        .collect();
+    let mut pending = s.pending.lock().expect("pending lock");
+    for (vessel, losses) in lost {
+        for &p in &players {
+            pending.push((
+                p,
+                ServerMessage::PartsLost {
+                    vessel,
+                    ut,
+                    losses: losses.clone(),
+                },
+            ));
+        }
+    }
 }
 
 async fn ws_upgrade(

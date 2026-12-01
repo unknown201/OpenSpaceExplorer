@@ -2321,6 +2321,103 @@ pub fn engineer_report(
     out
 }
 
+/// The engineer's report's Assembly Statistics (`EngineeringReportStats`, filled by
+/// `ObjectAssemblyEngineerReport.UpdateStats`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AssemblyStats {
+    /// The sea-level thrust-to-weight of the first stage with an engine (`LastStageWithEngine`).
+    pub twr: f64,
+    pub parts: usize,
+    pub mass_t: f64,
+    pub dry_mass_t: f64,
+    /// The size of the craft's bounding box (`GetBoundingBox().size`): y up, x across, z front to back.
+    pub height_m: f64,
+    pub width_m: f64,
+    pub length_m: f64,
+}
+
+/// Work out the engineer report's statistics. `stage_twr` and `stage_mass` are the server's staging readout
+/// (sea-level TWR and start mass per stage); with no readout yet the total mass is the dry mass.
+pub fn assembly_stats(
+    craft: &Craft,
+    catalog: &Catalog,
+    dry_mass_t: f64,
+    stage_twr: &[(usize, f64)],
+    stage_mass: &[(usize, f64)],
+) -> AssemblyStats {
+    if craft.parts.is_empty() {
+        return AssemblyStats::default();
+    }
+    let has_engine = |stage: &Vec<usize>| {
+        stage.iter().any(|&p| {
+            craft
+                .parts
+                .get(p)
+                .and_then(|p| catalog.get(&p.part_id))
+                .is_some_and(|s| s.has_engine)
+        })
+    };
+    let twr = (0..craft.stages.len())
+        .rev()
+        .find(|&i| has_engine(&craft.stages[i]))
+        .and_then(|i| stage_twr.iter().find(|(k, _)| *k == i))
+        .map(|(_, t)| t.max(0.0))
+        .unwrap_or(0.0);
+    let mass_t = stage_mass
+        .iter()
+        .map(|(_, m)| *m)
+        .fold(dry_mass_t, f64::max);
+    let (inf, ninf) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut lo, mut hi) = (DVec3::new(inf, inf, inf), DVec3::new(ninf, ninf, ninf));
+    for p in &craft.parts {
+        let Some(spec) = catalog.get(&p.part_id) else {
+            continue;
+        };
+        let (c, h) = (spec.centre(), spec.size() * 0.5);
+        let q = unit_or_identity(p.local_rotation);
+        for k in 0..8 {
+            let corner = DVec3::new(
+                if k & 1 == 0 { -h.x } else { h.x },
+                if k & 2 == 0 { -h.y } else { h.y },
+                if k & 4 == 0 { -h.z } else { h.z },
+            );
+            let w = p.local_position + quat_rotate(q, c + corner);
+            lo = DVec3::new(lo.x.min(w.x), lo.y.min(w.y), lo.z.min(w.z));
+            hi = DVec3::new(hi.x.max(w.x), hi.y.max(w.y), hi.z.max(w.z));
+        }
+    }
+    let size = if lo.x.is_finite() {
+        hi - lo
+    } else {
+        DVec3::ZERO
+    };
+    AssemblyStats {
+        twr,
+        parts: craft.parts.len(),
+        mass_t,
+        dry_mass_t,
+        height_m: size.y,
+        width_m: size.x,
+        length_m: size.z,
+    }
+}
+
+/// The Assembly Statistics rows (`VAB/EngineersReport/Stats/*`).
+pub fn assembly_stats_html(s: &AssemblyStats) -> String {
+    [
+        ("Thrust/Weight:", format!("{:.2}", s.twr)),
+        ("Parts:", s.parts.to_string()),
+        ("Total Mass:", format!("{:.2} t", s.mass_t)),
+        ("Dry Mass:", format!("{:.2} t", s.dry_mass_t)),
+        ("Height:", format!("{:.1} m", s.height_m)),
+        ("Width:", format!("{:.1} m", s.width_m)),
+        ("Length:", format!("{:.1} m", s.length_m)),
+    ]
+    .iter()
+    .map(|(k, v)| format!("<tr><td>{k}</td><td>{v}</td></tr>"))
+    .collect()
+}
+
 /// The part manager window for one part (`PartsManagerCore`, right click in the VAB): its name, stage,
 /// crossfeed switch and a fill slider per resource.
 pub fn pam_html(craft: &Craft, i: usize, catalog: &Catalog) -> String {
@@ -3581,6 +3678,34 @@ mod tests {
         let r = engineer_report(&e.craft, &cat, &[(stage, 1.4)], &[(stage, 0.0)]);
         assert_eq!(r[0].text, "Engine is missing necessary fuel to run.");
         assert!(!texts(&r).iter().any(|t| t.starts_with("Thrust to Weight")));
+    }
+
+    #[test]
+    fn assembly_statistics_measure_the_craft() {
+        let cat = catalog();
+        let mut e = Editor::new("test");
+        assert_eq!(
+            assembly_stats(&e.craft, &cat, 0.0, &[], &[]),
+            AssemblyStats::default()
+        );
+        e.add_part(&cat["tank"], &cat).unwrap();
+        let s = assembly_stats(&e.craft, &cat, 0.5, &[], &[]);
+        assert_eq!((s.parts, s.mass_t, s.twr), (1, 0.5, 0.0));
+        assert!((s.height_m - 2.0).abs() < 1e-9 && (s.width_m - 1.25).abs() < 1e-9);
+        assert!((s.length_m - 1.25).abs() < 1e-9);
+        // a second tank below doubles the height; the readout gives the fuelled mass and the first stage's TWR
+        e.add_part(&cat["tank"], &cat).unwrap();
+        let en = e.add_part(&cat["engine"], &cat).unwrap();
+        let stage = e.craft.stages.iter().position(|s| s.contains(&en)).unwrap();
+        let s = assembly_stats(&e.craft, &cat, 1.45, &[(stage, 1.7)], &[(stage, 9.45)]);
+        assert_eq!(
+            (s.parts, s.mass_t, s.dry_mass_t, s.twr),
+            (3, 9.45, 1.45, 1.7)
+        );
+        assert!(s.height_m >= 4.0 - 1e-9, "{}", s.height_m);
+        let html = assembly_stats_html(&s);
+        assert!(html.contains("<td>Thrust/Weight:</td><td>1.70</td>"));
+        assert!(html.contains("<td>Total Mass:</td><td>9.45 t</td>"));
     }
 
     #[test]

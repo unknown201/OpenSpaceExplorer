@@ -1673,6 +1673,33 @@ impl FlightRecords {
             self.log.push(LogEntry { ut, text, good });
         }
     }
+
+    /// A part lost (KSP2's travel log part events), logged every time: two of the same tank can break at once.
+    pub fn part_lost(&mut self, ut: f64, text: String) {
+        self.log.push(LogEntry {
+            ut,
+            text,
+            good: false,
+        });
+    }
+}
+
+/// An orbit whose periapsis is at or below the body's highest terrain (KSP2's crash-course check).
+pub fn on_crash_course(orbit: &ose_net::OrbitElements, body: &ose_net::BodyInfo) -> bool {
+    let pe = orbit.semi_major_axis_m * (1.0 - orbit.eccentricity);
+    !body.is_star && pe.is_finite() && pe <= body.radius_m + body.max_terrain_height_m
+}
+
+/// KSP2's travel log line for a lost part (`TravelLogManager`'s partCrashed, partExplodedOverheat and
+/// partJointBroken texts), given the parts' names.
+pub fn part_loss_text(kind: ose_net::PartLossKind, part: &str, other: &str) -> String {
+    match kind {
+        ose_net::PartLossKind::Crashed => format!("Part {part} crashed"),
+        ose_net::PartLossKind::Overheated => format!("Part {part} exploded due to overheating"),
+        ose_net::PartLossKind::JointBroken => {
+            format!("Structural failure on linkage between {part} and {other}")
+        }
+    }
 }
 
 /// KSP2's flight report statuses (`_successMessageLocTerms`, `_failureMessageLocTerms`): one is picked at
@@ -2606,6 +2633,62 @@ pub fn players_html(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_orbit_below_the_highest_terrain_is_a_crash_course() {
+        let mun = ose_net::BodyInfo {
+            id: "Mun".into(),
+            parent: Some(1),
+            radius_m: 200_000.0,
+            mu: 6.5e10,
+            soi_radius_m: None,
+            is_star: false,
+            has_atmosphere: false,
+            atmosphere_depth_m: 0.0,
+            orbit: None,
+            max_terrain_height_m: 7_000.0,
+        };
+        let orbit = |a: f64, e: f64| ose_net::OrbitElements {
+            semi_major_axis_m: a,
+            eccentricity: e,
+            inclination_deg: 0.0,
+            longitude_of_ascending_node_deg: 0.0,
+            argument_of_periapsis_deg: 0.0,
+            mean_anomaly_at_epoch_rad: 0.0,
+            epoch_s: 0.0,
+        };
+        assert!(
+            !on_crash_course(&orbit(210_000.0, 0.0), &mun),
+            "10 km clears the peaks"
+        );
+        // periapsis 5 km up: under the 7 km peaks
+        assert!(on_crash_course(
+            &orbit(215_000.0, 10_000.0 / 215_000.0),
+            &mun
+        ));
+        // a hyperbolic flyby (negative a) through the ground
+        assert!(on_crash_course(&orbit(-100_000.0, 3.05), &mun));
+        assert!(!on_crash_course(&orbit(-100_000.0, 4.0), &mun));
+    }
+
+    #[test]
+    fn lost_parts_read_as_in_the_ksp2_travel_log() {
+        use ose_net::PartLossKind::*;
+        assert_eq!(part_loss_text(Crashed, "LV-T45", ""), "Part LV-T45 crashed");
+        assert_eq!(
+            part_loss_text(Overheated, "Mk1 Pod", ""),
+            "Part Mk1 Pod exploded due to overheating"
+        );
+        assert_eq!(
+            part_loss_text(JointBroken, "FL-T400", "Mk1 Pod"),
+            "Structural failure on linkage between FL-T400 and Mk1 Pod"
+        );
+        let mut r = FlightRecords::new(1, "hop", 0.0);
+        r.part_lost(5.0, part_loss_text(Crashed, "Leg", ""));
+        r.part_lost(5.0, part_loss_text(Crashed, "Leg", ""));
+        assert_eq!(r.log.len(), 2, "each leg that breaks is logged");
+        assert!(!r.log[0].good);
+    }
+
     use super::*;
 
     #[test]

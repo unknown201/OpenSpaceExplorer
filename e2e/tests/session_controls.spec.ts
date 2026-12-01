@@ -41,6 +41,12 @@ test("warp requests pass 4x and VAB icons accept clicks", async ({ page, baseURL
   await expect(page.locator("#vab-stats b").first()).toHaveText("1");
   await clickIcon("#vab-report-btn i");
   await expect(page.locator("#vab-report-pop")).toHaveClass(/open/);
+  // with KSP2's Assembly Statistics under the flaws: the Tin Can alone is one part
+  const stats = page.locator('[data-ose="vab-asm-stats"] tr');
+  await expect(stats).toHaveCount(7);
+  await expect(stats.nth(1)).toHaveText(/Parts:\s*1/);
+  await expect(stats.nth(2)).toHaveText(/Total Mass:\s*[0-9.]+ t/);
+  await expect(stats.nth(4)).toHaveText(/Height:\s*[1-9][0-9.]* m/);
   await clickIcon("#vab-back i");
   await expect(page.locator('[data-ose="ksc-vab"]').first()).toBeVisible({ timeout: 30_000 });
   await page.locator('[data-ose="ksc-sessions"]').first().click();
