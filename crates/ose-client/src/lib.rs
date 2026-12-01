@@ -451,6 +451,8 @@ struct App {
     flight_watch: std::cell::RefCell<Option<hud::FlightWatch>>,
     /// Your other vessels' reference bodies as last seen (the original's inactive-vessel SOI notices).
     soi_seen: std::cell::RefCell<std::collections::HashMap<u64, u16>>,
+    /// Inactive vessels already announced as on a crash course (cleared once their orbit clears the ground).
+    crash_course_seen: std::cell::RefCell<std::collections::HashSet<u64>>,
     crash_report_due: std::cell::Cell<Option<(u64, f64)>>,
     /// When the open flight report's records were last refreshed, ms.
     report_refresh_ms: std::cell::Cell<f64>,
@@ -1172,6 +1174,7 @@ pub fn start() -> Result<(), JsValue> {
         toasts: hud::Toasts::default(),
         flight_watch: std::cell::RefCell::new(None),
         soi_seen: Default::default(),
+        crash_course_seen: Default::default(),
         crash_report_due: std::cell::Cell::new(None),
         report_refresh_ms: std::cell::Cell::new(0.0),
         flight_records: std::cell::RefCell::new(None),
@@ -14219,6 +14222,30 @@ impl App {
                 .iter()
                 .filter(|o| o.id != id && o.owner.is_some() && o.owner == self.player_id)
             {
+                // KSP2's `OrbiterComponent.CheckInactiveVesselCollision`: an inactive vessel (not debris) in flight
+                // whose orbit dips below the highest terrain gets one alert until its orbit clears it again.
+                let body = scene.bodies.get(o.reference_body as usize);
+                let crashing = !o.name.ends_with(" debris")
+                    && matches!(
+                        o.situation(),
+                        Some(
+                            ose_net::FlightSituation::Flying
+                                | ose_net::FlightSituation::SubOrbital
+                                | ose_net::FlightSituation::Orbit
+                                | ose_net::FlightSituation::Escaping
+                        )
+                    )
+                    && body.is_some_and(|b| hud::on_crash_course(&o.orbit, b));
+                let mut crash_seen = self.crash_course_seen.borrow_mut();
+                if !crashing {
+                    crash_seen.remove(&o.id);
+                } else if crash_seen.insert(o.id) {
+                    hud::push(
+                        &self.doc,
+                        &format!("Inactive Crash Course: {} on crashing trajectory!", o.name),
+                        "warning",
+                    );
+                }
                 let was = seen.insert(o.id, o.reference_body);
                 if was.is_some_and(|b| b != o.reference_body) {
                     if let Some(b) = scene.bodies.get(o.reference_body as usize) {

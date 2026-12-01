@@ -644,6 +644,10 @@ pub struct BodyInfo {
     pub atmosphere_depth_m: f64,
     /// Orbit around the parent, `None` for the root. Degrees for angles, radians for mean anomaly.
     pub orbit: Option<OrbitElements>,
+    /// The highest the terrain rises above `radius_m` (protocol 89, KSP2's `MaxTerrainHeight`): an orbit whose
+    /// periapsis is below it is on a crash course.
+    #[serde(default)]
+    pub max_terrain_height_m: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

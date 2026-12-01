@@ -589,6 +589,7 @@ fn catalog_from(defs: &[CelestialBody]) -> Vec<BodyInfo> {
                 mean_anomaly_at_epoch_rad: o.mean_anomaly_at_epoch_rad,
                 epoch_s: o.epoch_s,
             }),
+            max_terrain_height_m: b.max_terrain_height_m,
         })
         .collect()
 }
