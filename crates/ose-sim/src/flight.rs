@@ -790,6 +790,10 @@ fn max_rotate_rad() -> f64 {
 /// Below this speed a level craft's autopilot leaves its elevators alone on the ground, m/s.
 pub const GROUND_ROTATE_MIN_MPS: f64 = 20.0;
 
+/// Below this speed along the ground a level craft on its wheels may come to rest (`landed`), m/s:
+/// faster, or pushed, it rolls as a rigid body on its wheel contacts.
+pub const ROLLING_REST_MPS: f64 = 0.05;
+
 /// The share of its travel a wheel's suspension is pushed in under the craft at rest. KSP2's automatic
 /// spring (`Module_WheelSuspension.SuspensionSpringUpdate`) is sized for the load each wheel carries; on the
 /// stock jet at rest (strike taxi -geo, `taxi-wheels.csv`) the nose wheel hangs 0.019 m of its 0.09 below its
@@ -2535,7 +2539,16 @@ pub fn integrate_with_propulsion(
             DVec3::ZERO
         };
         let support_acc = thrust_acc + lift_acc - up * g - omega_v.cross(omega_v.cross(p.r));
-        if support_acc.dot(normal) > 0.0 {
+        // a plane on its wheels that is pushed along or rolling is a rigid body on its wheel contacts, as in
+        // KSP2 (audit SC-2 step 3): `landed` is only its rest, where nothing moves it
+        let along = thrust_acc + lift_acc;
+        let rolling = p.level
+            && !p.tipped
+            && !p.drive.wheels.is_empty()
+            && (p.drive.speed_mps.abs() > ROLLING_REST_MPS
+                || p.drive.throttle != 0.0
+                || (along - normal * along.dot(normal)).length() > 1e-3);
+        if support_acc.dot(normal) > 0.0 || rolling {
             p.landed = false;
         } else {
             // the pace eases between the walk and the run, a share of the way each second

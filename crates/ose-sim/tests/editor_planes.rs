@@ -112,7 +112,7 @@ fn ose_takeoff(c: &ose_data::craft::Craft) -> Option<(f64, f64, f64)> {
                     u.set_rotation(v, 0.0, 0.0, 0.0);
                     u.set_controls(v, 1.0, flight::Attitude::Fixed(p.facing));
                 }
-                if !p.landed {
+                if !p.landed && !p.ground_contact {
                     return Some(((i - s) as f64 / TICKS_PER_SECOND as f64, speed, top));
                 }
                 top = top.max(pitch);
@@ -298,7 +298,7 @@ fn the_booster_plane_burns_and_flies() {
         u.step();
         let p = u.powered(v).unwrap().clone();
         let speed = (p.v - DVec3::new(0.0, 0.0, spin).cross(p.r)).length();
-        if off.is_none() && !p.landed {
+        if off.is_none() && !p.landed && !p.ground_contact {
             off = Some((i as f64 / 50.0, speed));
         }
         if i % 50 == 0 {
