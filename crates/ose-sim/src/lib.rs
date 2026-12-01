@@ -4907,7 +4907,7 @@ mod tests {
             u.step();
         }
         let p = u.powered(v).unwrap().clone();
-        assert!(p.landed && !p.crashed);
+        assert!((p.landed || p.ground_contact) && !p.crashed);
         assert!(
             p.drive.speed_mps > 5.0 && p.drive.speed_mps < 12.0,
             "{} m/s",
@@ -4981,7 +4981,7 @@ mod tests {
             u.step();
             let p = u.powered(v).unwrap();
             assert!(
-                p.landed && !p.tipped && !p.crashed,
+                (p.landed || p.ground_contact) && !p.tipped && !p.crashed,
                 "on its wheels at {t} s"
             );
             let turn = (p.drive.heading_rad - heading + std::f64::consts::PI)

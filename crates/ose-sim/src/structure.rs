@@ -3121,7 +3121,7 @@ impl Structure {
                 // a level craft's belly is craft +Z, toward the ground, so its craft +X is to its left
                 [r.y, -r.x]
             } else {
-                [r.x * f0 - r.z * f1, -(r.x * f1 + r.z * f0)]
+                [r.x * f0 + r.z * f1, r.z * f0 - r.x * f1]
             }
         };
         let previous = std::mem::take(&mut p.drive.wheels);
