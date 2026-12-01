@@ -3724,15 +3724,25 @@ impl Structure {
             }
         }
         let cores = requests.len();
-        // wheel motors draw in proportion to the drive input
+        // wheel motors: KSP2's PartComponentModule_WheelMotor.CheckMotorState asks each motor for its drive input
+        // times the share of its peak torque the curve gives at its rim speed (plus `idleDrain`, 0 on every stock
+        // wheel) in charge units a second. It never multiplies by the part's `requiredResource.Rate`, as the
+        // reaction wheels and lights do, so the stock truck's eight wheels draw at most 8/s, not 28/s.
         let motor_use: f64 = p
             .drive
             .wheels
             .iter()
-            .filter(|w| w.torque_knm.is_some())
-            .map(|w| w.ec_per_s)
-            .sum::<f64>()
-            * p.drive.throttle.abs().clamp(0.0, 1.0);
+            .filter_map(|w| {
+                let curve = w.torque_knm.as_ref()?;
+                let peak = curve.keys.iter().map(|k| k.v).fold(0.0, f64::max);
+                if peak <= 0.0 {
+                    return None;
+                }
+                let rim = (w.state.spin_rad_s * w.radius_m).abs();
+                let torque = (curve.evaluate(rim).max(0.0) * 100.0).round() / 100.0;
+                Some(w.state.drive.abs().min(1.0) * torque / peak)
+            })
+            .sum();
         let motors = (motor_use > 0.0).then(|| {
             requests.push(Request {
                 part: self.root,
@@ -3767,7 +3777,9 @@ impl Structure {
             self.light_powered[i] = fractions[r] >= 0.1;
         }
         p.drive.powered = match motors {
-            Some(r) => fractions[r],
+            // a motor given half its charge or less stops (`MotorState.NotEnoughResources`)
+            Some(r) if fractions[r] > 0.5 => fractions[r],
+            Some(_) => 0.0,
             None => {
                 if self.net.available(self.root, ec) > 1e-9 {
                     1.0
