@@ -121,6 +121,16 @@ pub struct PartControl {
     pub wheel_steering: bool,
     pub wheel_steer_invert: bool,
     pub wheel_steer_manual: Option<(f64, f64)>,
+    /// Wheel motor (`Data_WheelMotor`): on (`motorEnabled`), reversed (`motorInverted`), the drive limit as a
+    /// fraction (`driveLimiter`, used with `autoTorque` off), traction control on (`autoTorque`) and its
+    /// strength (`tractionControlScale`, `None`: the part's own).
+    pub wheel_motor: bool,
+    pub wheel_motor_invert: bool,
+    pub wheel_drive_limiter: f64,
+    pub wheel_auto_torque: bool,
+    pub wheel_traction: Option<f64>,
+    /// Brake strength as a fraction of the brakes' torque (`Data_WheelBrakes.BrakeTweakable`, 0 to 2).
+    pub wheel_brake: f64,
 }
 impl Default for PartControl {
     fn default() -> Self {
@@ -145,6 +155,12 @@ impl Default for PartControl {
             wheel_steering: true,
             wheel_steer_invert: false,
             wheel_steer_manual: None,
+            wheel_motor: true,
+            wheel_motor_invert: false,
+            wheel_drive_limiter: 1.,
+            wheel_auto_torque: true,
+            wheel_traction: None,
+            wheel_brake: 1.,
         }
     }
 }
@@ -161,6 +177,13 @@ impl PartControl {
             ]
             .iter()
             .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+            && self.wheel_drive_limiter.is_finite()
+            && (0.0..=1.0).contains(&self.wheel_drive_limiter)
+            && self.wheel_brake.is_finite()
+            && (0.0..=2.0).contains(&self.wheel_brake)
+            && self
+                .wheel_traction
+                .is_none_or(|t| t.is_finite() && (0.0..=5.0).contains(&t))
     }
 }
 

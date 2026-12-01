@@ -3123,9 +3123,19 @@ impl Structure {
                     steers: g.steerable && cfg.wheel_steering,
                     steer_invert: cfg.wheel_steer_invert,
                     steer_manual: cfg.wheel_steer_manual,
+                    motor_off: !cfg.wheel_motor,
+                    motor_invert: cfg.wheel_motor_invert,
+                    drive_limit: (!cfg.wheel_auto_torque).then_some(cfg.wheel_drive_limiter),
+                    brake_share: (cfg.wheel_brake != 1.0).then_some(cfg.wheel_brake),
                     at_m: place(self.wheel_position(i) - mass.centre_m),
                     sag_m: g.suspension_m.max(0.0) * crate::flight::static_sag(&self.part_ids[i]),
-                    dynamics: g.dynamics.clone(),
+                    dynamics: {
+                        let mut d = g.dynamics.clone();
+                        if let Some(t) = cfg.wheel_traction {
+                            d.traction_control = t;
+                        }
+                        d
+                    },
                     state: if carry {
                         previous[k].state.clone()
                     } else {
