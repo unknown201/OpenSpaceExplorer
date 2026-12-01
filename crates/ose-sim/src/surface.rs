@@ -796,7 +796,7 @@ impl Structure {
             }
         }
         for _ in 0..24 {
-            for (j, &(_, r, _)) in contacts.iter().enumerate() {
+            for (j, &(i, r, _)) in contacts.iter().enumerate() {
                 let n = normals[j];
                 let v = velocity + omega.cross(r);
                 let old_n = impulses[j].dot(n);
@@ -804,7 +804,11 @@ impl Structure {
                     (old_n + (targets[j] - v.dot(n)) / inverse_effective_mass(mass, r, n)).max(0.0);
                 let tangent = v - n * v.dot(n);
                 let mut friction = impulses[j] - n * old_n;
-                if tangent.length() > 1e-10 {
+                // a wheel rolls: what grips the ground along it is its tyre (`DriveWheel::tyre_step`, in
+                // `configure_surface`), not the part's own sliding friction
+                if self.is_wheel(i) {
+                    friction = DVec3::ZERO;
+                } else if tangent.length() > 1e-10 {
                     let d = tangent.normalized();
                     friction =
                         friction - d * (tangent.length() / inverse_effective_mass(mass, r, d));
@@ -901,8 +905,16 @@ impl Structure {
             let slope = normal.dot(up).clamp(-1.0, 1.0).acos();
             slope.tan() <= crate::contact::STATIC_FRICTION && over_support(&ground, up)
         };
+        // a level craft on its wheels rests only once it has stopped (`flight::ROLLING_REST_MPS`)
+        let along_ground = {
+            let v = velocity - local(frame, up) * velocity.dot(local(frame, up));
+            v.length()
+        };
+        let stopped = !(p.level && !p.drive.wheels.is_empty())
+            || (along_ground < flight::ROLLING_REST_MPS && p.drive.throttle == 0.0);
         p.landed = out.contact_damage.is_empty()
             && at_rest
+            && stopped
             && (aligned || p.tipped)
             && omega.length() < 0.1
             && velocity.dot(local(frame, up)).abs() < 0.1;
@@ -910,7 +922,8 @@ impl Structure {
             p.angvel = DVec3::ZERO;
             p.roll_rate = 0.0;
         }
-        if p.landed && p.level {
+        // rolling or at rest, a level craft's drive reads its heading and speed from the body
+        if (p.landed || p.ground_contact) && p.level {
             p.drive.heading_rad = flight::heading_of(p.r, p.facing);
             p.drive.speed_mps = (p.v - spin(body).cross(p.r)).dot(p.facing);
         }
