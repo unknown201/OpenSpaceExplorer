@@ -101,7 +101,7 @@ namespace OpenSpaceExplorer.Validation
             }
         }
 
-        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : "craft-jet.json";
+        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : mode == "rover" ? "craft-rover.json" : "craft-jet.json";
 
         // Contacts of one part with anything that has no rigidbody (terrain, runway, buildings).
         public sealed class ContactLog : MonoBehaviour
@@ -265,7 +265,7 @@ namespace OpenSpaceExplorer.Validation
                 {
                     w.WriteLine("t,phase,parts,srf_speed,vspeed,over_ground_m,pitch_deg,roll_deg,heading_deg,in_pitch,situation");
                     StreamWriter ww = null;
-                    if (mode == "taxi" || mode == "truck")
+                    if (mode == "taxi" || mode == "truck" || mode == "rover")
                     {
                         ww = new StreamWriter(Path.Combine(dir, "out", "taxi-wheels.csv"), false);
                         ww.WriteLine("t,phase,index,wheel,grounded,load_n,forward_slip,sideways_slip,rpm,motor_torque,brake_torque,steer_deg,travel_m,suspension_m,radius_m,throttle,wheel_steer,brakes,thrust_kn,ec_units,drive_input,max_drive_torque,res_fraction,motor_state");
@@ -382,6 +382,26 @@ namespace OpenSpaceExplorer.Validation
                 yield return new WaitForSeconds(5f);
                 InputHolder.WheelThrottle = null;
                 InputHolder.WheelSteer = null;
+            }
+            else if (mode == "rover")
+            {
+                // the stock Inquisitive Rover: where it stands on its wheels (taxi-geometry.csv, colliders.csv), then
+                // run 8's drive: half wheel throttle and full steer from rest for 10 s, then the brakes
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("settle");
+                yield return new WaitForSeconds(5f);
+                Geometry(G.ViewController.GetActiveSimVessel(), dir);
+                SetGroup(KSPActionGroup.Brakes, false);
+                InputHolder.WheelThrottle = 0.5f;
+                InputHolder.WheelSteer = 1f;
+                Phase("drive");
+                yield return new WaitForSeconds(10f);
+                InputHolder.WheelThrottle = null;
+                InputHolder.WheelSteer = null;
+                FlightCtrlStateInputOverride.InputWheelSteeringOverride = 0f;
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("stop");
+                yield return new WaitForSeconds(6f);
             }
             else if (mode == "taxi")
             {
