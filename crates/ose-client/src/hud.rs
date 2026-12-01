@@ -1673,6 +1673,27 @@ impl FlightRecords {
             self.log.push(LogEntry { ut, text, good });
         }
     }
+
+    /// A part lost (KSP2's travel log part events), logged every time: two of the same tank can break at once.
+    pub fn part_lost(&mut self, ut: f64, text: String) {
+        self.log.push(LogEntry {
+            ut,
+            text,
+            good: false,
+        });
+    }
+}
+
+/// KSP2's travel log line for a lost part (`TravelLogManager`'s partCrashed, partExplodedOverheat and
+/// partJointBroken texts), given the parts' names.
+pub fn part_loss_text(kind: ose_net::PartLossKind, part: &str, other: &str) -> String {
+    match kind {
+        ose_net::PartLossKind::Crashed => format!("Part {part} crashed"),
+        ose_net::PartLossKind::Overheated => format!("Part {part} exploded due to overheating"),
+        ose_net::PartLossKind::JointBroken => {
+            format!("Structural failure on linkage between {part} and {other}")
+        }
+    }
 }
 
 /// KSP2's flight report statuses (`_successMessageLocTerms`, `_failureMessageLocTerms`): one is picked at
@@ -2606,6 +2627,25 @@ pub fn players_html(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lost_parts_read_as_in_the_ksp2_travel_log() {
+        use ose_net::PartLossKind::*;
+        assert_eq!(part_loss_text(Crashed, "LV-T45", ""), "Part LV-T45 crashed");
+        assert_eq!(
+            part_loss_text(Overheated, "Mk1 Pod", ""),
+            "Part Mk1 Pod exploded due to overheating"
+        );
+        assert_eq!(
+            part_loss_text(JointBroken, "FL-T400", "Mk1 Pod"),
+            "Structural failure on linkage between FL-T400 and Mk1 Pod"
+        );
+        let mut r = FlightRecords::new(1, "hop", 0.0);
+        r.part_lost(5.0, part_loss_text(Crashed, "Leg", ""));
+        r.part_lost(5.0, part_loss_text(Crashed, "Leg", ""));
+        assert_eq!(r.log.len(), 2, "each leg that breaks is logged");
+        assert!(!r.log[0].good);
+    }
+
     use super::*;
 
     #[test]

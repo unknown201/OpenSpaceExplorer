@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// A camera's forward and up, unit vectors (x, y, z).
 pub type CameraAxes = ((f32, f32, f32), (f32, f32, f32));
-pub const PROTOCOL_VERSION: u16 = 88;
+pub const PROTOCOL_VERSION: u16 = 89;
 /// Trajectory messages per second the server streams for each vessel.
 pub const TRAJECTORY_HZ: u32 = 1;
 /// Snapshots per second the server streams to each client.
@@ -1507,6 +1507,30 @@ pub enum ServerMessage {
         colonies: Vec<ColonyInfo>,
         reason: Option<String>,
     },
+    /// Parts a vessel lost (protocol 89), for the flight report's log like KSP2's travel log: "Part {0}
+    /// crashed", "Part {0} exploded due to overheating", "Structural failure on linkage between {0} and {1}".
+    PartsLost {
+        vessel: u64,
+        ut: f64,
+        losses: Vec<PartLossInfo>,
+    },
+}
+
+/// One part lost (`ServerMessage::PartsLost`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartLossInfo {
+    pub kind: PartLossKind,
+    /// The part's catalog id.
+    pub part: String,
+    /// For a broken joint, the parent part's catalog id.
+    pub other: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartLossKind {
+    Crashed,
+    Overheated,
+    JointBroken,
 }
 
 /// A colony (`ServerMessage::Colonies`, protocol 75): a site on a body whose landed vessels belong to it.

@@ -7185,6 +7185,26 @@ impl App {
                 };
                 set_text(&self.doc, "rd-note", &msg);
             }
+            ServerMessage::PartsLost { vessel, ut, losses } => {
+                let name = |id: &str| {
+                    self.catalog
+                        .get(id)
+                        .map(|d| d.title.clone())
+                        .unwrap_or_else(|| id.to_string())
+                };
+                let mut rec = self.flight_records.borrow_mut();
+                let mut shelf = self.flight_records_shelf.borrow_mut();
+                let r = match rec.as_mut() {
+                    Some(r) if r.vessel == vessel => Some(r),
+                    _ => shelf.get_mut(&vessel),
+                };
+                if let Some(r) = r {
+                    for l in losses {
+                        let other = l.other.as_deref().map(name).unwrap_or_default();
+                        r.part_lost(ut, hud::part_loss_text(l.kind, &name(&l.part), &other));
+                    }
+                }
+            }
             ServerMessage::Colonies { colonies, reason } => {
                 let founding = self.colony_founding.take();
                 match (reason, founding) {
