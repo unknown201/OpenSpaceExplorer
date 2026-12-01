@@ -623,6 +623,7 @@ mod tests {
             has_atmosphere: false,
             atmosphere_depth_m: 0.0,
             orbit,
+            max_terrain_height_m: 0.0,
         };
         let circ = |a: f64| OrbitElements {
             semi_major_axis_m: a,

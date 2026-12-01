@@ -746,6 +746,8 @@
     #vab-flaws li { padding: 5px 0 5px 18px; position: relative; color: #e6ecf7; border-top: 1px solid #ffffff10; }
     #vab-flaws li::before { content: ""; position: absolute; left: 2px; top: 10px; width: 8px; height: 8px; border-radius: 50%; background: #7dff8a; }
     #vab-flaws li.sev1::before { background: #f0c060; } #vab-flaws li.sev2::before { background: #ff7a6a; }
+    #vab-asm-stats { margin: 0 10px 10px; font-size: 13px; color: #e6ecf7; border-collapse: collapse; }
+    #vab-asm-stats td { padding: 3px 0; } #vab-asm-stats td:first-child { color: #9fb0cc; padding-right: 18px; }
     #vab-load-list { list-style: none; margin: 0; padding: 4px; }
     #vab-load-list li { padding: 6px 8px; border-radius: 4px; cursor: pointer; color: #e6ecf7; font-size: 13px; }
     #vab-load-list li:hover { background: #1f3d6b; }
@@ -1648,7 +1650,7 @@
             <span class="vh-pop-wrap"><button id="vab-paint-btn" class="secondary vh-ico" data-ose="vab-paint-btn" title="Colors: paint the vehicle or the selected part"><i class="paint-ico" id="vab-paint-ico"></i></button>
               <div id="vab-paint-pop" class="vh-pop right" data-ose="vab-paint"><div class="vh-pop-title">Colors</div><div id="vab-paint-body"></div></div></span>
             <span class="vh-pop-wrap"><button id="vab-report-btn" class="secondary vh-ico" data-ose="vab-report-btn" title="Engineer's report: what the vehicle lacks"><i style="--ico:url(assets/ui/hud/WB-ICO-EngineersReport.png)"></i><b id="vab-report-count"></b></button>
-              <div id="vab-report-pop" class="vh-pop right"><div class="vh-pop-title">Engineer's report</div><ul id="vab-flaws" data-ose="vab-flaws"></ul></div></span>
+              <div id="vab-report-pop" class="vh-pop right"><div class="vh-pop-title">Engineer's report</div><ul id="vab-flaws" data-ose="vab-flaws"></ul><div class="vh-pop-title">Assembly Statistics</div><table id="vab-asm-stats" data-ose="vab-asm-stats"></table></div></span>
             <span id="vab-dv" data-ose="vab-dv" title="Total delta-v in vacuum, from the server's report when the craft is saved"></span>
             <button id="vab-save" data-ose="vab-save" class="secondary" title="Save to the craft library (Ctrl+S)" data-loc="Menu/SaveLoad/Save">Save</button>
             <select id="vab-site" data-ose="vab-site" title="Where to launch from: a launch pad or the runway (planes)" style="display:none"></select>

@@ -60,6 +60,8 @@ test("a lost vessel's report offers the reverts and Revert to Launch flies again
   await expect(report.locator("#fr-status")).toHaveClass(/bad/);
   await expect(report.locator("#fr-log")).toContainText("Vessel launched");
   await expect(report.locator("#fr-log")).toContainText("Vessel destroyed");
+  // and, like KSP2's travel log, the parts that broke as it struck
+  await expect(report.locator("#fr-log")).toContainText(/Part .+ crashed/);
   await expect(report.locator("#fr-records tr")).toHaveCount(7);
   await expect(report.locator("#fr-records")).toContainText("Highest G-Force Experienced:");
   await expect(report.locator("#fr-revert-launch")).toBeEnabled();

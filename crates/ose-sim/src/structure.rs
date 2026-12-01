@@ -124,8 +124,22 @@ impl FaceCover {
 /// position), and the part holding the wall up.
 type WallCube = (ose_data::DragCube, [DVec3; 8], Option<usize>);
 
+/// How a part left the vessel, for the flight report's log (KSP2's `TravelLogManager` part events): craft part
+/// indices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartLoss {
+    /// Broke on striking the ground or something else (`PartCrashedMessage`).
+    Crashed(usize),
+    /// Burned up (`PartDestroyedByExplosionMessage` with `ExplosionType.OnOverheat`).
+    Overheated(usize),
+    /// The joint between a part and its parent broke (`PartJointBroken`): (part, parent).
+    JointBroken(usize, usize),
+}
+
 #[derive(Component)]
 pub struct Structure {
+    /// Parts lost since the universe last collected them (`Universe::take_part_losses`).
+    pub part_log: Vec<PartLoss>,
     pub eva_hatches: Vec<Option<crate::crew::HatchFrame>>,
     /// Each crewed part's EVA clearance point (`crew::obstacle_frames`), craft frame.
     pub eva_obstacles: Vec<Option<crate::crew::HatchFrame>>,
@@ -955,6 +969,7 @@ impl Structure {
             })
             .collect();
         let mut s = Structure {
+            part_log: Vec::new(),
             eva_hatches: crate::crew::frames_in_craft(craft, crate::crew::hatch_frames()),
             eva_obstacles: crate::crew::frames_in_craft(craft, crate::crew::obstacle_frames()),
             rigid,
@@ -4960,6 +4975,8 @@ impl Structure {
                 break;
             }
             lost |= feet.contains(&self.root);
+            self.part_log
+                .extend(feet.iter().map(|&i| PartLoss::Crashed(i)));
             self.rigid.remove_parts(&feet);
             self.net.remove_parts(&feet);
             broken.extend(feet);
@@ -5023,6 +5040,8 @@ impl Structure {
 
     /// Remove the actual parts struck by the bounds contact solver, preserving craft roll for debris.
     pub fn contact_damage(&mut self, parts: &[usize], p: &Powered) -> Option<Vec<Piece>> {
+        self.part_log
+            .extend(parts.iter().map(|&i| PartLoss::Crashed(i)));
         if parts.contains(&self.root) {
             return None;
         }
@@ -5075,6 +5094,8 @@ impl Structure {
     /// Destroy parts that burned up: they leave the structure, and whatever only they held on breaks off
     /// as pieces. `None` when the root burned (the vessel is lost).
     pub fn burn_up(&mut self, parts: &[usize], facing: DVec3) -> Option<Vec<Piece>> {
+        self.part_log
+            .extend(parts.iter().map(|&i| PartLoss::Overheated(i)));
         if parts.contains(&self.root) {
             return None;
         }
@@ -6596,6 +6617,11 @@ impl Structure {
         if broken.is_empty() {
             return Vec::new();
         }
+        self.part_log.extend(
+            broken
+                .iter()
+                .map(|b| PartLoss::JointBroken(b.child, b.parent)),
+        );
         self.split_off(bx, by, bz)
     }
 

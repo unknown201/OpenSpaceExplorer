@@ -1431,6 +1431,32 @@ impl Universe {
         std::mem::take(&mut self.broken_off)
     }
 
+    /// Parts every vessel lost since the last call, for the flight report's log: (vessel, how, part id, the
+    /// parent's part id for a broken joint).
+    pub fn take_part_losses(
+        &mut self,
+    ) -> Vec<(Entity, structure::PartLoss, String, Option<String>)> {
+        let mut out = Vec::new();
+        let mut q = self.world.query::<(Entity, &mut structure::Structure)>();
+        for (e, mut st) in q.iter_mut(&mut self.world) {
+            if st.part_log.is_empty() {
+                continue;
+            }
+            let log = std::mem::take(&mut st.part_log);
+            let id = |i: usize| st.part_ids.get(i).cloned().unwrap_or_default();
+            for l in log {
+                let (part, other) = match l {
+                    structure::PartLoss::Crashed(i) | structure::PartLoss::Overheated(i) => {
+                        (id(i), None)
+                    }
+                    structure::PartLoss::JointBroken(c, p) => (id(c), Some(id(p))),
+                };
+                out.push((e, l, part, other));
+            }
+        }
+        out
+    }
+
     /// Keep a flight state for a vessel on rails so it can be woken later (crafts launched straight into
     /// orbit, restored saves).
     pub fn set_dormant(&mut self, e: Entity, p: flight::Powered) {
@@ -4017,6 +4043,7 @@ mod tests {
         }
         let p = u.powered(v).unwrap();
         assert!(p.splashed && !p.crashed, "afloat");
+        assert!(u.take_part_losses().is_empty(), "nothing broke");
         assert_eq!(
             u.structure(v)
                 .unwrap()
@@ -4042,6 +4069,13 @@ mod tests {
             lost || left < parts,
             "the impact broke it ({left} of {parts} parts)"
         );
+        // and the flight report hears which parts went
+        let losses = u.take_part_losses();
+        assert!(
+            losses.iter().any(|(e, _, id, _)| *e == v && !id.is_empty()),
+            "{losses:?}"
+        );
+        assert!(u.take_part_losses().is_empty(), "taken once");
         // a vessel whose root broke is lost, not a hull of no parts drifting down
         if left == 0 {
             assert!(u.powered(v).is_none_or(|p| p.crashed));
