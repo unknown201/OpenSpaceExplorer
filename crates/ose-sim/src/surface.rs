@@ -1092,7 +1092,7 @@ impl Structure {
             let v = velocity - local(frame, up) * velocity.dot(local(frame, up));
             v.length()
         };
-        let stopped = !(p.level && !p.drive.wheels.is_empty())
+        let stopped = p.drive.wheels.is_empty()
             || (along_ground < flight::ROLLING_REST_MPS && p.drive.throttle == 0.0);
         p.landed = out.contact_damage.is_empty()
             && at_rest
@@ -1108,6 +1108,8 @@ impl Structure {
         if (p.landed || p.ground_contact) && p.level {
             p.drive.heading_rad = flight::heading_of(p.r, p.facing);
             p.drive.speed_mps = (p.v - spin(body).cross(p.r)).dot(p.facing);
+        } else if (p.landed || p.ground_contact) && !p.drive.wheels.is_empty() {
+            p.drive.speed_mps = (p.v - spin(body).cross(p.r)).dot(p.drive.direction(p.r));
         }
         p.crashed = out.crashed;
         if p.crashed {

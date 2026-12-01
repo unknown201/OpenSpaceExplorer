@@ -833,6 +833,7 @@ pub fn wheel_collider_centre(part_id: &str) -> Option<[f64; 3]> {
 pub fn static_sag(part_id: &str) -> f64 {
     match part_id {
         "landinggear_0v_steerable" => 0.784,
+        "wheel_0v_rover" => 0.52,
         _ => 0.45,
     }
 }
@@ -2563,8 +2564,8 @@ pub fn integrate_with_propulsion(
         // a plane on its wheels that is pushed along or rolling is a rigid body on its wheel contacts, as in
         // KSP2 (audit SC-2 step 3): `landed` is only its rest, where nothing moves it
         let along = thrust_acc + lift_acc;
-        let rolling = p.level
-            && !p.tipped
+        let rolling = !p.tipped
+            && !p.walker
             && !p.drive.wheels.is_empty()
             && (p.drive.speed_mps.abs() > ROLLING_REST_MPS
                 || p.drive.throttle != 0.0
