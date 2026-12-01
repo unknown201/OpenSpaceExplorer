@@ -41,11 +41,11 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $pilotDir = Join-Path $Ksp2 "BepInEx\ose-parity"
 $plugin = Join-Path $Ksp2 "BepInEx\plugins\OSE.ParityPilot.dll"
 $campaign = Join-Path $env:USERPROFILE "AppData\LocalLow\Intercept Games\Kerbal Space Program 2\Saves\SinglePlayer\OSE Parity"
-$outNames = @{ "strike tail" = "ksp2-strike-tail"; "strike belly" = "ksp2-strike-belly"; "strike land" = "ksp2-strike-land"; "strike stack" = "ksp2-strike-stack"; "strike taxi" = "ksp2-strike-taxi" }
+$outNames = @{ "strike tail" = "ksp2-strike-tail"; "strike belly" = "ksp2-strike-belly"; "strike land" = "ksp2-strike-land"; "strike stack" = "ksp2-strike-stack"; "strike taxi" = "ksp2-strike-taxi"; "strike rover" = "ksp2-strike-rover" }
 
 if (-not (Test-Path $pilotDir)) { throw "No ${pilotDir}: the parity pilot (BepInEx) is not installed in KSP2." }
 if (Get-Process -Name "KSP2_x64" -ErrorAction SilentlyContinue) { throw "KSP2 is running; close it first." }
-foreach ($s in $Scenarios) { if (-not $outNames.ContainsKey($s)) { throw "Unknown scenario '$s' (strike tail|belly|land|stack|taxi)." } }
+foreach ($s in $Scenarios) { if (-not $outNames.ContainsKey($s)) { throw "Unknown scenario '$s' (strike tail|belly|land|stack|taxi|rover)." } }
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $work = Join-Path $env:TEMP "ose-parity-$stamp"
@@ -68,6 +68,7 @@ Save-Item $plugin "OSE.ParityPilot.dll"
 Save-Item (Join-Path $pilotDir "run.txt") "run.txt"
 Save-Item (Join-Path $pilotDir "craft-jet.json") "craft-jet.json"
 Save-Item (Join-Path $pilotDir "craft-drop-stack.json") "craft-drop-stack.json"
+Save-Item (Join-Path $pilotDir "craft-rover.json") "craft-rover.json"
 Save-Item (Join-Path $pilotDir "out") "out"
 Save-Item $campaign "OSE Parity"
 
@@ -85,6 +86,7 @@ try {
     Copy-Item -Force (Join-Path $build "OSE.ParityPilot.dll") $plugin
     Copy-Item -Force (Join-Path $PSScriptRoot "craft-jet.json") (Join-Path $pilotDir "craft-jet.json")
     Copy-Item -Force (Join-Path $PSScriptRoot "craft-drop-stack.json") (Join-Path $pilotDir "craft-drop-stack.json")
+    Copy-Item -Force (Join-Path $PSScriptRoot "craft-rover.json") (Join-Path $pilotDir "craft-rover.json")
     foreach ($s in $Scenarios) {
         $out = Join-Path $pilotDir "out"
         if (Test-Path $out) { Remove-Item -Recurse -Force $out }
@@ -118,6 +120,7 @@ finally {
     Restore-Item (Join-Path $pilotDir "run.txt") "run.txt"
     Restore-Item (Join-Path $pilotDir "craft-jet.json") "craft-jet.json"
     Restore-Item (Join-Path $pilotDir "craft-drop-stack.json") "craft-drop-stack.json"
+    Restore-Item (Join-Path $pilotDir "craft-rover.json") "craft-rover.json"
     Restore-Item (Join-Path $pilotDir "out") "out"
     Restore-Item $campaign "OSE Parity"
     Write-Host "Restored the pilot, its run files and the OSE Parity campaign (backup kept in $backup)."
