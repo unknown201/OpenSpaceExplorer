@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// A camera's forward and up, unit vectors (x, y, z).
 pub type CameraAxes = ((f32, f32, f32), (f32, f32, f32));
-pub const PROTOCOL_VERSION: u16 = 90;
+pub const PROTOCOL_VERSION: u16 = 91;
 /// Trajectory messages per second the server streams for each vessel.
 pub const TRAJECTORY_HZ: u32 = 1;
 /// Snapshots per second the server streams to each client.
@@ -1518,7 +1518,7 @@ pub enum ServerMessage {
         ut: f64,
         losses: Vec<PartLossInfo>,
     },
-    /// A vessel of yours that you are not flying is within a minute of its next maneuver node (protocol 90,
+    /// A vessel of yours that you are not flying is within a minute of its next maneuver node (protocol 91,
     /// KSP2's "Inactive Near Maneuver!" alert). Sent once per node.
     NearManeuver {
         vessel: u64,
