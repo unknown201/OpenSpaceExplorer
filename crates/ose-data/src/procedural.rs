@@ -481,6 +481,100 @@ pub struct PosedMesh {
     pub triangles: Vec<u32>,
 }
 
+/// The faces of the convex hull of `points`, wound outward (incremental hull). `None` when the points span
+/// no volume.
+fn convex_hull(points: &[[f64; 3]]) -> Option<(Vec<[f64; 3]>, Vec<[usize; 3]>)> {
+    let mut pts: Vec<[f64; 3]> = points
+        .iter()
+        .copied()
+        .filter(|p| p.iter().all(|x| x.is_finite()))
+        .collect();
+    pts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    pts.dedup();
+    let scale = pts
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |m, x| m.max(x.abs()))
+        .max(1e-9);
+    let eps = 1e-9 * scale;
+    // a starting tetrahedron from the extremes
+    let a = 0;
+    let b = (0..pts.len())
+        .max_by(|&i, &j| len(sub(pts[i], pts[a])).total_cmp(&len(sub(pts[j], pts[a]))))?;
+    let line = sub(pts[b], pts[a]);
+    let c = (0..pts.len()).max_by(|&i, &j| {
+        len(cross(line, sub(pts[i], pts[a]))).total_cmp(&len(cross(line, sub(pts[j], pts[a]))))
+    })?;
+    let normal = cross(line, sub(pts[c], pts[a]));
+    let d = (0..pts.len()).max_by(|&i, &j| {
+        dot(normal, sub(pts[i], pts[a]))
+            .abs()
+            .total_cmp(&dot(normal, sub(pts[j], pts[a])).abs())
+    })?;
+    let height = dot(normal, sub(pts[d], pts[a]));
+    if len(normal) < eps * eps || height.abs() < eps * len(normal) {
+        return None;
+    }
+    let mut faces: Vec<[usize; 3]> = if height < 0.0 {
+        vec![[a, b, c], [a, d, b], [b, d, c], [c, d, a]]
+    } else {
+        vec![[a, c, b], [a, b, d], [b, c, d], [c, a, d]]
+    };
+    let above = |f: &[usize; 3], p: [f64; 3], pts: &[[f64; 3]]| {
+        let n = cross(sub(pts[f[1]], pts[f[0]]), sub(pts[f[2]], pts[f[0]]));
+        let l = len(n);
+        l > 0.0 && dot(n, sub(p, pts[f[0]])) > eps * l
+    };
+    for i in 0..pts.len() {
+        if i == a || i == b || i == c || i == d {
+            continue;
+        }
+        let p = pts[i];
+        let (seen, kept): (Vec<[usize; 3]>, Vec<[usize; 3]>) =
+            faces.iter().partition(|f| above(f, p, &pts));
+        if seen.is_empty() {
+            continue;
+        }
+        let edges: std::collections::HashSet<(usize, usize)> = seen
+            .iter()
+            .flat_map(|f| [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])])
+            .collect();
+        faces = kept;
+        for &(u, v) in &edges {
+            if !edges.contains(&(v, u)) {
+                faces.push([u, v, i]);
+            }
+        }
+    }
+    Some((pts, faces))
+}
+
+/// Inertia per tonne of a uniform solid filling the convex hull of `points`, about `about` (the tensor PhysX
+/// gives a convex collider, carried to the body's centre of mass).
+fn hull_inertia_per_t(points: &[[f64; 3]], about: [f64; 3]) -> Option<[[f64; 3]; 3]> {
+    let (pts, faces) = convex_hull(points)?;
+    let (mut volume, mut second) = (0.0, [[0.0; 3]; 3]);
+    for f in &faces {
+        let [a, b, c] = f.map(|k| sub(pts[k], about));
+        let v = dot(a, cross(b, c)) / 6.0;
+        volume += v;
+        let s = add(add(a, b), c);
+        for i in 0..3 {
+            for j in 0..3 {
+                second[i][j] += v / 20.0 * (a[i] * a[j] + b[i] * b[j] + c[i] * c[j] + s[i] * s[j]);
+            }
+        }
+    }
+    if !(volume > 0.0) {
+        return None;
+    }
+    let s = second.map(|r| r.map(|x| x / volume));
+    let trace = s[0][0] + s[1][1] + s[2][2];
+    Some(std::array::from_fn(|i| {
+        std::array::from_fn(|j| if i == j { trace - s[i][j] } else { -s[i][j] })
+    }))
+}
+
 /// A drag cube as the original renders it (`DragCubeGenerator`): silhouette area per face (+X, -X, +Y, -Y,
 /// +Z, -Z), and the bounds' centre and size.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -724,7 +818,7 @@ pub struct WingResult {
     pub ctrl_center_m: [f64; 3],
     /// What the editor shows per slider: metres or degrees.
     pub measurements: Vec<(String, f64)>,
-    /// Inertia per tonne about `cube.center`, as a uniform box of the cube's size (part frame).
+    /// Inertia per tonne about `cube.center`: a uniform solid filling the baked mesh's convex hull (part frame).
     pub inertia_per_t: [[f64; 3]; 3],
 }
 
@@ -1115,12 +1209,16 @@ pub fn evaluate(part_id: &str, shape: &WingShape, mirrored: bool) -> Option<Wing
         _ => (0.0, [0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]),
     };
     let fixed = k * total_area - moving;
-    let [sx, sy, sz] = cube.size;
-    let inertia_per_t = [
-        [(sy * sy + sz * sz) / 12.0, 0.0, 0.0],
-        [0.0, (sx * sx + sz * sz) / 12.0, 0.0],
-        [0.0, 0.0, (sx * sx + sy * sy) / 12.0],
-    ];
+    // The collider is the baked mesh's convex hull: PhysX spreads the mass through it, about the centre of mass
+    // the part sets (the drag cube's centre).
+    let inertia_per_t = hull_inertia_per_t(&all_points, cube.center).unwrap_or_else(|| {
+        let [sx, sy, sz] = cube.size;
+        [
+            [(sy * sy + sz * sz) / 12.0, 0.0, 0.0],
+            [0.0, (sx * sx + sz * sz) / 12.0, 0.0],
+            [0.0, 0.0, (sx * sx + sy * sy) / 12.0],
+        ]
+    });
     let measurements = option
         .sliders
         .iter()
