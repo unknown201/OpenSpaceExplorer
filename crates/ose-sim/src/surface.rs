@@ -212,6 +212,28 @@ pub fn suspension_force(
         .max(0.0)
 }
 
+/// A wheel's spring and damper (`Module_WheelSuspension` on a `WheelCollider`): it holds its load in full at
+/// rest, pushed in `sag`; only the response to the foot's speed is taken implicitly over the step, which keeps
+/// a light wheel's stiff spring from ringing. (`suspension_force` scales the whole force down by the implicit
+/// factor, so a wheel on it sat up to half its sag lower than KSP2's.)
+pub fn wheel_spring_force(
+    compression: f64,
+    speed: f64,
+    travel: f64,
+    sag: f64,
+    mass: f64,
+    gravity: f64,
+    dt: f64,
+) -> f64 {
+    if compression <= 0.0 || travel <= 0.0 || sag <= 0.0 || mass <= 0.0 {
+        return 0.0;
+    }
+    let k = mass * gravity.max(0.1) / sag;
+    let c = 2.0 * (k * mass).sqrt();
+    let damping = (c + k * dt) * speed / (1.0 + c * dt / mass + k * dt * dt / mass);
+    (k * compression.min(travel) - damping).max(0.0)
+}
+
 /// Which way a craft on wheels drives, world frame, laid flat: a plane along its nose, a rover along its root
 /// part's pointing direction (`Drive::forward`) turned with the body.
 fn drive_ahead(p: &Powered) -> DVec3 {
@@ -498,7 +520,12 @@ impl Structure {
                         ),
                         _ => (mass.mass_t / gear_count as f64, 0.5 * gear.suspension_m),
                     };
-                    let push = suspension_force(
+                    let spring = if self.is_wheel(i) {
+                        wheel_spring_force
+                    } else {
+                        suspension_force
+                    };
+                    let push = spring(
                         compression,
                         speed,
                         gear.suspension_m,
