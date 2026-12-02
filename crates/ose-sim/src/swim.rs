@@ -26,6 +26,10 @@ pub const SWIM_MIN_DEPTH_M: f64 = 0.25;
 /// The `eva_kerbal` part's `buoyancy` and `crashTolerance`.
 pub const KERBAL_BUOYANCY: f64 = 0.25;
 pub const KERBAL_CRASH_TOLERANCE_MPS: f64 = 50.0;
+/// `SwimSlowRotateSpeed` and `SwimFastRotateSpeed`: a swimming Kerbal turns toward the way it swims by this share
+/// of the remaining angle a second (`ProcessSwimRotate`), eased between them with the stroke.
+pub const SWIM_SLOW_ROTATE_PER_S: f64 = 7.0;
+pub const SWIM_FAST_ROTATE_PER_S: f64 = 10.0;
 /// The speed of sound used to read the drag curves in the water (they only matter at low Mach here).
 const WATER_MACH_SPEED_MPS: f64 = 340.0;
 
@@ -219,6 +223,8 @@ pub fn step(
         r = n * floor;
         v_s = v_s - n * v_s.dot(n).min(0.0);
     }
+    // the way it faces, level, before it is stood upright
+    let forward = crate::flight::level_of(crate::flight::vessel_top(p), up);
     let (s, c) = (omega * dt).sin_cos();
     let turn = |v: DVec3| DVec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
     p.r = turn(r);
@@ -226,7 +232,31 @@ pub fn step(
     p.v = omega_v.cross(p.r) + v_s;
     // it keeps upright in the water (`ShouldApplyUpright`)
     p.facing = p.r.normalized();
-    p.own_top = DVec3::ZERO;
+    // and keeps its heading, turning toward the way it swims (`ProcessSwimRotate`): by the signed angle times
+    // the rotate speed each second, about the horizon's up, never past the stroke's direction
+    let up = p.facing;
+    p.own_top = match forward.map(turn) {
+        Some(f) => match dir.and_then(|d| crate::flight::level_of(turn(d), up)) {
+            Some(want) => {
+                let angle = f.cross(want).dot(up).atan2(f.dot(want));
+                if angle.abs() > 0.1_f64.to_radians() {
+                    let rate = SWIM_SLOW_ROTATE_PER_S
+                        + (SWIM_FAST_ROTATE_PER_S - SWIM_SLOW_ROTATE_PER_S) * p.eva_sprint;
+                    let step = angle * rate * dt;
+                    if step.abs() >= angle.abs() {
+                        want
+                    } else {
+                        let (sn, cs) = step.sin_cos();
+                        (f * cs + up.cross(f) * sn).normalized()
+                    }
+                } else {
+                    f
+                }
+            }
+            None => f,
+        },
+        None => DVec3::ZERO,
+    };
     p.angvel = DVec3::ZERO;
     p.roll_rate = 0.0;
     p.eva_jump = false;
