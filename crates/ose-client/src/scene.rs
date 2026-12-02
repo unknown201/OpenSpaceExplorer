@@ -95,6 +95,25 @@ pub fn orbit_from(mu: f64, o: &OrbitElements) -> Orbit {
     )
 }
 
+/// Where an orbit crosses another's plane (KSP2's `AnDnMarker`): (true anomaly on `mine`, "AN" or "DN", the
+/// relative inclination in degrees, negative at the descending node). None for orbits in one plane, and a node
+/// a hyperbolic orbit never reaches is left out.
+pub fn relative_nodes(mine: &Orbit, theirs: &Orbit) -> Vec<(f64, &'static str, f64)> {
+    let (a, b) = (mine.frame.z, theirs.frame.z);
+    let inc = a.dot(b).clamp(-1.0, 1.0).acos().to_degrees();
+    let line = b.cross(a);
+    if inc < 0.05 || line.length() < 1e-9 {
+        return Vec::new();
+    }
+    let an = line.dot(mine.frame.y).atan2(line.dot(mine.frame.x));
+    let e = mine.elements.eccentricity;
+    [(an, "AN", inc), (an + std::f64::consts::PI, "DN", -inc)]
+        .into_iter()
+        .map(|(nu, l, i)| (nu.sin().atan2(nu.cos()), l, i))
+        .filter(|(nu, _, _)| 1.0 + e * nu.cos() > 1e-6)
+        .collect()
+}
+
 impl Scene {
     pub fn new(bodies: Vec<BodyInfo>) -> Scene {
         let orbits = bodies
@@ -563,6 +582,41 @@ pub fn craft_covers(doc: Option<&ose_data::craft::Craft>, flown: &ose_data::craf
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nodes_lie_where_the_orbit_crosses_the_targets_plane() {
+        let orbit = |inc: f64, lan: f64| {
+            Orbit::from_elements(
+                3.5316e12,
+                Elements {
+                    semi_major_axis: 700_000.0,
+                    eccentricity: 0.1,
+                    inclination_deg: inc,
+                    longitude_of_ascending_node_deg: lan,
+                    argument_of_periapsis_deg: 30.0,
+                    mean_anomaly_at_epoch: 0.0,
+                    epoch: 0.0,
+                },
+            )
+        };
+        assert!(
+            relative_nodes(&orbit(0.0, 0.0), &orbit(0.0, 50.0)).is_empty(),
+            "one plane"
+        );
+        // against an equatorial target the nodes are the orbit's own: AN at its longitude of the node
+        let mine = orbit(12.0, 40.0);
+        let nodes = relative_nodes(&mine, &orbit(0.0, 0.0));
+        assert_eq!(nodes.len(), 2);
+        let (nu, label, inc) = nodes[0];
+        assert_eq!(label, "AN");
+        assert!((inc - 12.0).abs() < 1e-6);
+        let r = mine.state_at_true_anomaly(nu).0;
+        assert!(r.z.abs() < 1e-3, "on the target's plane: {r:?}");
+        let v = mine.state_at_true_anomaly(nu).1;
+        assert!(v.z > 0.0, "climbing through it");
+        assert_eq!(nodes[1].1, "DN");
+        assert!(mine.state_at_true_anomaly(nodes[1].0).1.z < 0.0);
+    }
+
     use super::*;
     use ose_net::OrbitElements;
 
