@@ -82,9 +82,20 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
     for (ours, ksp2) in speeds[1..].iter().zip([2.31, 4.58, 7.60, 10.51, 14.96]) {
         assert!((ours - ksp2).abs() < 0.12 * ksp2, "{ours:.2} m/s vs {ksp2}");
     }
-    // brakes from 14 m/s (KSP2's truck stood on its nose here: ours stays on its wheels), then it drives on
+    // brakes from 14 m/s: KSP2's truck pitched onto its front wheels, bottomed them out, bounced and stood on its
+    // nose (74°). Ours, its front wheels braking on all they carry once bottomed out, rears up to 58° and
+    // drops back (it dipped 9° while a bottomed-out wheel's load went to its frictionless hard stop); its springs
+    // are critically damped where KSP2's bounce (`Module_WheelSuspension` auto spring), so it does not go over
     u.set_drive(v, 0.0, 0.0, true);
-    run(&mut u, 5.0);
+    let mut dip: f64 = 0.0;
+    // (the 8 s KSP2's run held them)
+    for _ in 0..8 * TICKS_PER_SECOND {
+        u.step();
+        let p = u.powered(v).unwrap();
+        dip = dip.max(-p.facing.dot(p.r.normalized()).asin().to_degrees());
+    }
+    println!("nose down {dip:.1}°");
+    assert!(dip > 45.0, "it rears onto its front wheels: {dip:.1}°");
     assert!(speed(&u) < 0.3, "the brakes stop it: {:.2} m/s", speed(&u));
     u.set_drive(v, 1.0, 0.0, false);
     run(&mut u, 2.0);

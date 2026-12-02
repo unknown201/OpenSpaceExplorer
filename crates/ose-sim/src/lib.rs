@@ -5409,7 +5409,15 @@ mod tests {
         }
         let p = u.powered(v).unwrap().clone();
         let up = p.r.normalized();
-        assert!(p.landed && !p.tipped && p.level, "{p:?}");
+        // standing on its wheels' springs (KSP2's wheel colliders), it is on the ground
+        assert!(
+            (p.landed || p.ground_contact) && !p.tipped && p.level,
+            "{p:?}"
+        );
+        assert_eq!(
+            flight::situation(&p, u.world.get::<bodies::Body>(body).unwrap(), None),
+            flight::Situation::Landed
+        );
         assert!(p.facing.dot(up).abs() < 0.05, "lies along the ground");
         assert_eq!(p.drive.wheels.len(), 8);
         // The laid-out wheel centres must lie below the cab in the actual flight frame.

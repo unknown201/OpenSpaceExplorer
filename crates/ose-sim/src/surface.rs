@@ -454,7 +454,7 @@ impl Structure {
                         ),
                         _ => (mass.mass_t / gear_count as f64, 0.5 * gear.suspension_m),
                     };
-                    let force = n * suspension_force(
+                    let push = suspension_force(
                         compression,
                         speed,
                         gear.suspension_m,
@@ -463,6 +463,7 @@ impl Structure {
                         gravity,
                         dt,
                     );
+                    let force = n * push;
                     // the foot grips the ground: friction against its sliding, up to `FrictionLimit` times
                     // the load, rising from nothing over the first `FrictionAdherent` m/s of slide
                     // (VehiclePhysics' friction curve on the original's legs), never more than stops
@@ -511,8 +512,11 @@ impl Structure {
                                 slope_acc: [0.0, 0.0],
                             };
                             let vb = [foot_v.dot(ahead), foot_v.dot(right)];
+                            // bottomed out, the wheel still carries what its hard stop takes, on its tyre
+                            // (KSP2's front truck wheels at 0 travel took 76 kN each braking onto its nose)
+                            let carried = load + self.wheel_bottom_kn[i];
                             let (f, _) =
-                                p.drive.wheels[k].tyre_step(&ground, vb, load / gravity, dt);
+                                p.drive.wheels[k].tyre_step(&ground, vb, carried / gravity, dt);
                             ahead * f[0] + right * f[1]
                         }
                         _ => grip,
@@ -548,6 +552,7 @@ impl Structure {
         dt: f64,
         out: &mut StepOutcome,
     ) {
+        self.wheel_bottom_kn.fill(0.0);
         if p.crashed || p.ground_anchored || dt <= 0.0 {
             return;
         }
@@ -835,6 +840,11 @@ impl Structure {
         out.normal_impact_mps = normal_impact;
         out.impact_mps = impact;
         out.touched_down = true;
+        for (j, &(part, _, _)) in contacts.iter().enumerate() {
+            if self.is_wheel(part) {
+                self.wheel_bottom_kn[part] += impulses[j].dot(normals[j]).max(0.0) / dt;
+            }
+        }
         for (&(part, r, _), impulse) in contacts.iter().zip(impulses) {
             if impulse.length_squared() > 1e-16 {
                 self.surface_loads.push(PartForce {

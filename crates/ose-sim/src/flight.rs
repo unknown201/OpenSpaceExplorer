@@ -805,21 +805,31 @@ pub const GROUND_ROTATE_MIN_MPS: f64 = 20.0;
 /// faster, or pushed, it rolls as a rigid body on its wheel contacts.
 pub const ROLLING_REST_MPS: f64 = 0.05;
 
+/// Where a wheel's `WheelCollider` sits from its `wheelCol` transform (its `center`, in the part's axes:
+/// the wheel hangs below it along the part's -Y), m. KSP2's own colliders, `colliders.csv` of the strike
+/// gear capture (2026-12-02, every wheel and gear part on the truck's roof). Wheels not listed stand on their
+/// part's box.
+pub fn wheel_collider_centre(part_id: &str) -> Option<[f64; 3]> {
+    Some(match part_id {
+        "wheel_0v_rover" => [0.07, 0.195, 0.0],
+        "wheel_1v_rover" => [0.24, 0.1, 0.0],
+        "wheel_2v_rover_ruggedized" => [0.331, 0.14, 0.0],
+        "wheel_3v_rover" => [0.0, 0.125, 0.0],
+        "wheel_2v_truck" => [0.0, 0.22, 0.0],
+        "landinggear_0v_steerable" => [0.0, 0.0675, 0.0],
+        "landinggear_1v" => [0.0, 0.12, 0.0],
+        "landinggear_1v_fixed" => [0.0, 0.04, 0.0],
+        "landinggear_2v" => [0.0, 0.178, 0.0],
+        "landinggear_3v" => [0.0, 0.2944, 0.0],
+        "landinggear_4v" => [0.0, 0.4158, 0.0],
+        _ => return None,
+    })
+}
+
 /// The share of its travel a wheel's suspension is pushed in under the craft at rest. KSP2's automatic
 /// spring (`Module_WheelSuspension.SuspensionSpringUpdate`) is sized for the load each wheel carries; on the
 /// stock jet at rest (strike taxi -geo, `taxi-wheels.csv`) the nose wheel hangs 0.019 m of its 0.09 below its
 /// collider and the Mk1 mains 0.066 of their 0.12: pushed in 0.071 and 0.054.
-/// How far above its `wheelCol` transform a wheel's `WheelCollider` sits (its `center`, along the part's +Y),
-/// m: strike taxi -geo `colliders.csv` for the two gears the stock jet carries. Wheels not captured yet
-/// (`None`) keep standing on their part's box.
-pub fn wheel_collider_centre(part_id: &str) -> Option<f64> {
-    match part_id {
-        "landinggear_0v_steerable" => Some(0.0675),
-        "landinggear_1v" => Some(0.12),
-        _ => None,
-    }
-}
-
 pub fn static_sag(part_id: &str) -> f64 {
     match part_id {
         "landinggear_0v_steerable" => 0.784,
