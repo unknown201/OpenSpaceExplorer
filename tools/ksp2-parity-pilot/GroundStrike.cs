@@ -39,6 +39,8 @@ namespace OpenSpaceExplorer.Validation
     //           settle 5 s brakes on; drive full wheel throttle 15 s; coast 3 s; brake 8 s; turn half throttle,
     //           full right steering 10 s; release 3 s; stop brakes on 5 s (the rover schedule of T16, run 8).
     //   stack   the drop stack (craft-drop-stack.json: pod, tanks, Swivel) set down upright on Runway_1 at 4 m/s.
+    //   gear    the truck with one of every gear, leg and rover wheel part on its roof (craft-gear.json,
+    //           make_gear_craft.py): settle 5 s brakes on, then every part's rigidbody (bodies.csv).
     // Only inputs and action groups are used; physics is never modified.
     public static class GroundStrike
     {
@@ -131,7 +133,7 @@ namespace OpenSpaceExplorer.Validation
             }
         }
 
-        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : mode == "rover" ? "craft-rover.json" : "craft-jet.json";
+        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : mode == "rover" ? "craft-rover.json" : mode == "gear" ? "craft-gear.json" : "craft-jet.json";
 
         // Contacts of one part with anything that has no rigidbody (terrain, runway, buildings).
         public sealed class ContactLog : MonoBehaviour
@@ -412,6 +414,13 @@ namespace OpenSpaceExplorer.Validation
                 yield return new WaitForSeconds(5f);
                 InputHolder.WheelThrottle = null;
                 InputHolder.WheelSteer = null;
+            }
+            else if (mode == "gear")
+            {
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("settle");
+                yield return new WaitForSeconds(5f);
+                Geometry(G.ViewController.GetActiveSimVessel(), dir);
             }
             else if (mode == "rover")
             {
