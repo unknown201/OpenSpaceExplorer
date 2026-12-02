@@ -1028,7 +1028,7 @@ pub fn turn_kerbal(
 }
 
 /// The level part of `v` about `up`, or `None` when `v` points (near) along `up`.
-fn level_of(v: DVec3, up: DVec3) -> Option<DVec3> {
+pub(crate) fn level_of(v: DVec3, up: DVec3) -> Option<DVec3> {
     let l = v - up * v.dot(up);
     (l.length() > 1e-6).then(|| l.normalized())
 }

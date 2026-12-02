@@ -3941,6 +3941,14 @@ mod tests {
             "{moved:?} toward the east"
         );
         assert!(p.splashed && !p.landed, "still afloat");
+        // it turned to face the way it swims and stays upright (`ProcessSwimRotate`, `ShouldApplyUpright`)
+        let forward = |p: &flight::Powered| {
+            let up = p.r.normalized();
+            let f = flight::vessel_top(p);
+            (f - up * f.dot(up)).normalized()
+        };
+        assert!(forward(&p).dot(east) > 0.999, "faces the way it swims");
+        assert!(p.facing.dot(up) > 0.999, "upright");
         // Shift: 1.5 times the push
         assert!(u.set_eva(jeb, true, false));
         for _ in 0..(5 * TICKS_PER_SECOND) {
@@ -3961,6 +3969,41 @@ mod tests {
             (0.3..0.42).contains(&(after / before)),
             "slowed {before} -> {after} m/s in 0.5 s"
         );
+        let p = u.powered(jeb).unwrap().clone();
+        let east = DVec3::new(0.0, 0.0, 1.0)
+            .cross(p.r.normalized())
+            .normalized();
+        assert!(
+            forward(&p).dot(east) > 0.999,
+            "keeps its heading once it stops"
+        );
+        // turning north takes a moment: 7 times the remaining angle a second (90 - 90 x 7 x 0.02 = 77.4 deg)
+        u.set_controls(
+            jeb,
+            1.0,
+            flight::Attitude::PitchHeading {
+                pitch_deg: 0.0,
+                heading_deg: 0.0,
+            },
+        );
+        u.step();
+        let p = u.powered(jeb).unwrap().clone();
+        let up = p.r.normalized();
+        let north = (DVec3::new(0.0, 0.0, 1.0) - up * up.z).normalized();
+        let turned = forward(&p)
+            .dot(east)
+            .atan2(forward(&p).dot(north))
+            .to_degrees();
+        assert!(
+            (76.5..78.5).contains(&turned),
+            "a tick in, {turned:.1} deg from north"
+        );
+        for _ in 0..TICKS_PER_SECOND {
+            u.step();
+        }
+        let p = u.powered(jeb).unwrap().clone();
+        assert!(forward(&p).dot(north) > 0.999, "turned north");
+        u.set_controls(jeb, 0.0, flight::Attitude::Free);
         // no jumping out of the water, and no flag planted in it
         assert!(u.set_eva(jeb, false, true));
         u.step();

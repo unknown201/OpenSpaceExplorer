@@ -7188,6 +7188,13 @@ impl App {
                 };
                 set_text(&self.doc, "rd-note", &msg);
             }
+            ServerMessage::NearManeuver { name, .. } => {
+                hud::push(
+                    &self.doc,
+                    &format!("Inactive Near Maneuver! {name} is near maneuver node!"),
+                    "warning",
+                );
+            }
             ServerMessage::PartsLost { vessel, ut, losses } => {
                 let name = |id: &str| {
                     self.catalog
@@ -17363,6 +17370,29 @@ impl App {
                                 hud::fmt_dt(pe_dt)
                             ),
                             pe_ut,
+                        ));
+                    }
+                }
+            }
+            // The ascending and descending nodes against the target's orbit (KSP2's AnDnMarker, "Ascending
+            // Node" / "Descending Node"), with the relative inclination, when both go around the same body.
+            let target_orbit = target
+                .and_then(|t| scene.vessel(t))
+                .filter(|t| patches.first().is_some_and(|p| p.body == t.reference_body));
+            if let (Some(p), Some(t)) = (patches.first(), target_orbit) {
+                if let Some(body) = scene.bodies.get(p.body as usize) {
+                    let mine = scene::orbit_from(body.mu, &p.orbit);
+                    let theirs = scene::orbit_from(body.mu, &t.orbit);
+                    for (nu, label, inc) in scene::relative_nodes(&mine, &theirs) {
+                        let dt = mine.time_to_true_anomaly(nu, ut);
+                        let when = ut + dt;
+                        if !(dt.is_finite() && dt >= 0.0 && when <= p.end_ut) {
+                            continue;
+                        }
+                        events.push((
+                            to_km(positions[p.body as usize] + mine.state_at_true_anomaly(nu).0),
+                            format!("{label} {inc:.1}\u{b0} {}", hud::fmt_dt(dt)),
+                            when,
                         ));
                     }
                 }
