@@ -7188,6 +7188,13 @@ impl App {
                 };
                 set_text(&self.doc, "rd-note", &msg);
             }
+            ServerMessage::NearManeuver { name, .. } => {
+                hud::push(
+                    &self.doc,
+                    &format!("Inactive Near Maneuver! {name} is near maneuver node!"),
+                    "warning",
+                );
+            }
             ServerMessage::PartsLost { vessel, ut, losses } => {
                 let name = |id: &str| {
                     self.catalog
