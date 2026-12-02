@@ -1,0 +1,94 @@
+//! KSP2 parity for a heavy rover: the stock Stock09_Truck (KSP2's "Crater Crusher": 8 truck wheels, 450 units of
+//! charge) on its wheel motors, driven as the parity pilot's `strike truck` run drives it on Runway_1
+//! (tools/ksp2-parity-pilot/GroundStrike.cs, reference\ksp2-strike-truck, 2026-12-01): brakes on 5 s, full wheel
+//! throttle 15 s, coast 3 s, brakes 8 s, then half throttle with full right steering.
+//!
+//! KSP2's truck stood on its nose when its brakes locked at 15 m/s, so its run says nothing about the turn after.
+use ose_math::DVec3;
+use ose_sim::{flight, structure::Structure, Universe, TICKS_PER_SECOND};
+
+/// The truck standing on a flat Kerbin on its wheels.
+fn on_flat_ground() -> (Universe, bevy_ecs::entity::Entity, f64) {
+    let crafts: Vec<ose_data::craft::Craft> =
+        serde_json::from_str(include_str!("../../../assets/own/stock-craft.json")).unwrap();
+    let defs: Vec<ose_data::PartDef> =
+        serde_json::from_str(include_str!("../../../assets/own/parts-catalog.json")).unwrap();
+    let res: Vec<ose_data::ResourceDef> =
+        serde_json::from_str(include_str!("../../../assets/own/resources.json")).unwrap();
+    let mut c = crafts
+        .iter()
+        .find(|c| c.name == "Stock09_Truck")
+        .unwrap()
+        .clone();
+    c.apply_shapes(&defs);
+    // built nose-forward (KSP2's AIRPLANE orientation), it lies level as the server lays it out
+    let c = ose_sim::structure::level_layout(&c).expect("built nose-forward");
+    let bodies: Vec<ose_data::CelestialBody> =
+        serde_json::from_str(include_str!("../../../assets/own/kerbol-system.json")).unwrap();
+    let mut kerbin = bodies.into_iter().find(|b| b.id == "Kerbin").unwrap();
+    kerbin.parent = None;
+    kerbin.orbit = None;
+    kerbin.soi_radius_m = None;
+    let spin = std::f64::consts::TAU / kerbin.rotation_period_s;
+    let mut u = Universe::with_bodies(&[kerbin]);
+    u.set_part_catalog(defs.clone(), res.clone());
+    let body = u.body_entity("Kerbin").unwrap();
+    let report = ose_data::staging::delta_v_by_stage(&c, &defs, &res);
+    let spec = flight::FlightSpec::from_report(&report, &[], &[], 1.5);
+    let v = u.spawn_powered_on_surface(&c.name, body, spec, 0.0, 0.0);
+    u.set_craft(v, c.clone());
+    u.set_structure(v, Structure::build(&c, &defs, &res));
+    assert!(u.set_level(v, 90.0));
+    (u, v, spin)
+}
+
+fn charge(u: &Universe, v: bevy_ecs::entity::Entity) -> f64 {
+    let s = u.structure(v).unwrap();
+    s.resource_totals()
+        .into_iter()
+        .find(|(name, _, _)| name == "ElectricCharge")
+        .map_or(0.0, |(_, stored, _)| stored)
+}
+
+#[test]
+fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_braking() {
+    let (mut u, v, spin) = on_flat_ground();
+    let speed = |u: &Universe| {
+        let p = u.powered(v).unwrap();
+        (p.v - DVec3::new(0.0, 0.0, spin).cross(p.r)).length()
+    };
+    let run = |u: &mut Universe, secs: f64| {
+        for _ in 0..(secs * TICKS_PER_SECOND as f64).round() as usize {
+            u.step();
+        }
+    };
+    u.set_drive(v, 0.0, 0.0, true);
+    run(&mut u, 1.0);
+    let before = charge(&u, v);
+    u.set_drive(v, 1.0, 0.0, false);
+    let mut speeds = Vec::new();
+    for secs in [1.0, 1.0, 2.0, 3.0, 3.0, 5.0] {
+        run(&mut u, secs);
+        speeds.push(speed(&u));
+    }
+    let used = before - charge(&u, v);
+    // KSP2: 449.07 -> 356.18 units over the 15 s at full throttle, 6.2 a second for eight wheels with 0.2 a second
+    // of its own drawn standing still: each motor asks for its input times its share of peak torque, never times
+    // its 3.5/s rate. Ours drew 3.5 times that and ran flat in 15 s.
+    println!("full drive used {used:.1} units (KSP2 92.9), speeds {speeds:.2?}");
+    assert!((used - 92.9).abs() < 0.1 * 92.9, "used {used:.1}");
+    // KSP2's speed 2, 4, 7, 10 and 15 s into the drive. Ours runs about 8% slow throughout (and 19% in the first
+    // second, 0.79 against 0.97 m/s): a gap left in the tyre forces of the rolling body (#234, #235).
+    for (ours, ksp2) in speeds[1..].iter().zip([2.31, 4.58, 7.60, 10.51, 14.96]) {
+        assert!((ours - ksp2).abs() < 0.12 * ksp2, "{ours:.2} m/s vs {ksp2}");
+    }
+    // brakes from 14 m/s (KSP2's truck stood on its nose here: ours stays on its wheels), then it drives on
+    u.set_drive(v, 0.0, 0.0, true);
+    run(&mut u, 5.0);
+    assert!(speed(&u) < 0.3, "the brakes stop it: {:.2} m/s", speed(&u));
+    u.set_drive(v, 1.0, 0.0, false);
+    run(&mut u, 2.0);
+    let p = u.powered(v).unwrap();
+    assert!(p.drive.powered > 0.5, "its motors still have charge");
+    assert!(speed(&u) > 1.0, "it drives on: {:.2} m/s", speed(&u));
+}
