@@ -1341,6 +1341,7 @@ mod tests {
             brake_torque_knm: 0.0,
             steerable: false,
             dynamics: Default::default(),
+            spring: Default::default(),
         });
         st.gear_out[0] = true;
         p.r.y = body.radius_m + 1.2;
