@@ -512,6 +512,7 @@ pub fn part(v: &Value, cov: &mut Coverage) -> PartDef {
     let mut brake_torque = 0.0;
     let mut steerable = false;
     let mut wheel_dynamics = ose_data::WheelDynamics::default();
+    let mut wheel_spring = ose_data::SuspensionSpring::default();
     let mut converter: Option<ose_data::Converter> = None;
     let mut ejection_force = 0.0;
     let mut exhaust_damage = None;
@@ -747,6 +748,13 @@ pub fn part(v: &Value, cov: &mut Coverage) -> PartDef {
                     if entry["Name"] == "Data_WheelSuspension" {
                         let leg = wheel.map(|w| w.0).unwrap_or(false);
                         wheel = Some((leg, f(o, "suspensionDistance")));
+                        wheel_spring = ose_data::SuspensionSpring {
+                            spring_ratio: f(o, "springRatio"),
+                            damper_ratio: f(o, "damperRatio"),
+                            boost_ratio: f(o, "boostRatio"),
+                            auto_boost: b(o, "useAutoBoost"),
+                            maximum_load: f(o, "maximumLoad"),
+                        };
                     }
                     if entry["Name"] == "Data_Deployable" {
                         let state = o["CurrentDeployState"]["storedValue"]
@@ -999,6 +1007,7 @@ pub fn part(v: &Value, cov: &mut Coverage) -> PartDef {
             brake_torque_knm: brake_torque,
             steerable,
             dynamics: wheel_dynamics.clone(),
+            spring: wheel_spring.clone(),
         }
     });
     if let Some(d) = &mut deployment {

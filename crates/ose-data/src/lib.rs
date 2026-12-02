@@ -784,6 +784,39 @@ pub struct LandingGear {
     /// How the wheel grips and how its drive, brakes and steering respond.
     #[serde(default)]
     pub dynamics: WheelDynamics,
+    /// Its automatic spring and damper (`Data_WheelSuspension`).
+    #[serde(default)]
+    pub spring: SuspensionSpring,
+}
+
+/// A wheel's suspension settings as the original defines them (`Data_WheelSuspension`), from which
+/// `Module_WheelSuspension.SuspensionSpringUpdate` sizes its spring and damper each step. Defaults are the
+/// original's class defaults.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SuspensionSpring {
+    /// Spring per tonne-weight it carries, kN/m (`springRatio`).
+    pub spring_ratio: f64,
+    /// `damperRatio`: the damper is the square root of spring times this.
+    pub damper_ratio: f64,
+    /// How much the spring stiffens as it is pushed in (`boostRatio`), and whether it stiffens further
+    /// while held pushed in (`useAutoBoost`).
+    pub boost_ratio: f64,
+    pub auto_boost: bool,
+    /// Load, t-weight, past which the spring is stiffened (`maximumLoad`).
+    pub maximum_load: f64,
+}
+
+impl Default for SuspensionSpring {
+    fn default() -> Self {
+        SuspensionSpring {
+            spring_ratio: 50.0,
+            damper_ratio: 1.0,
+            boost_ratio: 0.0,
+            auto_boost: true,
+            maximum_load: 0.0,
+        }
+    }
 }
 
 /// A wheel's tyre and response settings as the original defines them: `Data_WheelBase` (wheel mass,
