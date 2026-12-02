@@ -17,6 +17,9 @@ pub struct Area {
     pub y: f64,
     pub apron_m: f64,
     pub apron_y: f64,
+    /// Its surface's friction (the `PhysicMaterial` of its collider: KSP2's runway is `concrete` 0.85, the
+    /// campus ground `grass` 0.65); `None` is Unity's default material, as KSP2's terrain and parts have.
+    pub friction: Option<f64>,
 }
 
 impl Area {
@@ -30,6 +33,7 @@ impl Area {
             y,
             apron_m: 0.0,
             apron_y: y,
+            friction: None,
         }
     }
 
@@ -128,6 +132,26 @@ impl Site {
         None
     }
 
+    /// The friction of the site's surface under body-fixed direction `u` (unit), when `u` passes over one of
+    /// its areas and that area's material is known.
+    pub fn friction(&self, radius_m: f64, u: DVec3) -> Option<f64> {
+        let (o, ex, up, en) = self.frame(radius_m);
+        let cos = u.dot(up);
+        if cos <= 0.5 {
+            return None;
+        }
+        for a in &self.areas {
+            let r = (o.dot(up) + (a.y - self.anchor.y)) / cos;
+            let d = u * r - o;
+            if a.height(self.anchor.x + d.dot(ex), self.anchor.z - d.dot(en))
+                .is_some()
+            {
+                return a.friction;
+            }
+        }
+        None
+    }
+
     /// Latitude, longitude and altitude of scene point `p`.
     pub fn place(&self, radius_m: f64, p: DVec3) -> (f64, f64, f64) {
         let (o, ex, up, en) = self.frame(radius_m);
@@ -161,6 +185,7 @@ mod tests {
                 Area {
                     apron_m: 40.0,
                     apron_y: 0.0,
+                    friction: None,
                     ..Area::flat(-10.0, 10.0, -10.0, 10.0, 5.0)
                 },
                 Area::flat(-1000.0, 1000.0, -1000.0, 1000.0, 0.0),
