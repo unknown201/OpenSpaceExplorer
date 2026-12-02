@@ -4,10 +4,12 @@ The strike pilot's bodies.csv (GroundStrike.cs, `Bodies`) lists every part's Phy
 tensor before RigidbodyBehavior's tensor scaling (`_unscaledInertiaTensor`) and its rotation, in the part's own
 frame. For most parts that tensor is what export_flight_geometry.py computes from the prefab's colliders, but not
 for wheels: the exporter counts colliders KSP2 does not use for the wheel's body, so the Inquisitive Rover's
-wheel came out 6.5 times too large and the truck wheel 7 times (strike captures of 2026-12-02).
+wheel came out 6.5 times too large and the truck wheel 7 times (strike captures of 2026-12-02), and the other
+gear, legs and rover wheels up to 3 times (`strike gear`, every such part on the truck's roof).
 
     python tools/apply_measured_inertia.py reference/ksp2-strike-rover-bodies/bodies.csv \
         reference/ksp2-strike-truck-bodies/bodies.csv --parts wheel_0v_rover wheel_2v_truck
+    python tools/apply_measured_inertia.py reference/ksp2-strike-gear/bodies.csv --parts landinggear_0v_steerable ...
 
 writes the per-tonne tensors to assets/own/measured-inertia.json and applies them to flight-geometry.json and
 parts-catalog.json. export_flight_geometry.py applies measured-inertia.json after every export.
