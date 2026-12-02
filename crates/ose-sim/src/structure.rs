@@ -182,6 +182,8 @@ pub struct Structure {
     /// What each wheel's hard stop (`resolve_surface`) took last step, kN: a bottomed-out wheel carries it on
     /// its tyre too.
     pub(crate) wheel_bottom_kn: Vec<f64>,
+    /// Each wheel's automatic spring (`surface::WheelSpring`).
+    pub(crate) wheel_springs: Vec<crate::surface::WheelSpring>,
     engine_isp: Vec<Option<ose_data::Curve>>,
     engine_throttle_locked: Vec<bool>,
     /// Engines that lag their throttle (Module_Engine `useEngineResponseTime`), with each engine's own
@@ -1077,6 +1079,7 @@ impl Structure {
             water_drag: vec![Default::default(); n],
             suspension_compression_m: vec![0.0; n],
             wheel_bottom_kn: vec![0.0; n],
+            wheel_springs: vec![Default::default(); n],
             engine_isp: (0..n)
                 .map(|i| {
                     def_of(i)

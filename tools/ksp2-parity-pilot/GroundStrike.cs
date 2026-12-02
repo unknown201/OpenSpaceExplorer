@@ -49,6 +49,28 @@ namespace OpenSpaceExplorer.Validation
         static string F(double x) => x.ToString("R", Inv);
 
         // every wheel collider of the craft, by part index
+        static readonly System.Reflection.FieldInfo SuspensionData = typeof(Module_WheelSuspension).GetField("dataWheelsuspension", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        static readonly System.Reflection.FieldInfo SuspensionSpring = typeof(Module_WheelSuspension).GetField("spring", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        static readonly System.Reflection.FieldInfo SuspensionBoost = typeof(Module_WheelSuspension).GetField("boost", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
+        // A wheel's suspension as PhysX and KSP2's auto spring have it this tick: the collider's spring, damper,
+        // target position and sprung mass, and Module_WheelSuspension's sprung weight, compression, auto boost,
+        // spring tweak, its own spring and boost (the collider takes the spring only once it moves by 3).
+        static string Spring(WheelCollider wc)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            string F(double x) => x.ToString("R", inv);
+            var js = wc.suspensionSpring;
+            string row = F(js.spring) + "," + F(js.damper) + "," + F(js.targetPosition) + "," + F(wc.sprungMass);
+            var su = wc.GetComponentInParent<Module_WheelSuspension>();
+            if (su == null) return row + ",,,,,,";
+            var sd = SuspensionData?.GetValue(su) as Data_WheelSuspension;
+            return row + "," + F(su.sprungMassGravity) + "," + F(su.suspCompression) + "," + F(sd?.autoBoost ?? -1)
+                + "," + F(sd != null ? sd.springTweakable.GetValue() : -1)
+                + "," + F(SuspensionSpring != null ? (float)SuspensionSpring.GetValue(su) : -1)
+                + "," + F(SuspensionBoost != null ? (float)SuspensionBoost.GetValue(su) : -1);
+        }
+
         static IEnumerable<(int, WheelCollider)> Wheels(VesselComponent v)
         {
             foreach (var (i, _, frame) in Parts(v))
@@ -334,7 +356,7 @@ namespace OpenSpaceExplorer.Validation
                     if (mode == "taxi" || mode == "truck" || mode == "rover")
                     {
                         ww = new StreamWriter(Path.Combine(dir, "out", "taxi-wheels.csv"), false);
-                        ww.WriteLine("t,phase,index,wheel,grounded,load_n,forward_slip,sideways_slip,rpm,motor_torque,brake_torque,steer_deg,travel_m,suspension_m,radius_m,throttle,wheel_steer,brakes,thrust_kn,ec_units,drive_input,max_drive_torque,res_fraction,motor_state");
+                        ww.WriteLine("t,phase,index,wheel,grounded,load_n,forward_slip,sideways_slip,rpm,motor_torque,brake_torque,steer_deg,travel_m,suspension_m,radius_m,throttle,wheel_steer,brakes,thrust_kn,ec_units,drive_input,max_drive_torque,res_fraction,motor_state,spring,damper,target_position,sprung_mass,sprung_mass_gravity,susp_compression,auto_boost,spring_tweak,module_spring,boost");
                     }
                     pw.WriteLine("t,lost_id");
                     double last = double.NegativeInfinity;
@@ -389,7 +411,7 @@ namespace OpenSpaceExplorer.Validation
                                 ww.WriteLine(string.Join(",", new[] { F(t), phase, i.ToString(Inv), wc.name, grounded ? "1" : "0",
                                     F(grounded ? hit.force : 0), F(grounded ? hit.forwardSlip : 0), F(grounded ? hit.sidewaysSlip : 0), F(wc.rpm),
                                     F(wc.motorTorque), F(wc.brakeTorque), F(wc.steerAngle), F((top - pos).magnitude), F(wc.suspensionDistance), F(wc.radius),
-                                    F(v.flightCtrlState.mainThrottle), F(v.flightCtrlState.wheelSteer), brakes, F(thrust), F(ec), motor }));
+                                    F(v.flightCtrlState.mainThrottle), F(v.flightCtrlState.wheelSteer), brakes, F(thrust), F(ec), motor, Spring(wc) }));
                             }
                         }
                     }
