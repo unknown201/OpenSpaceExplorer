@@ -1,0 +1,183 @@
+using System;
+using System.Collections;
+using System.Globalization;
+using System.IO;
+using KSP.Game;
+using KSP.Modules;
+using KSP.Sim;
+using KSP.Sim.impl;
+using KSP.Sim.State;
+using UnityEngine;
+
+namespace OpenSpaceExplorer.Validation
+{
+    // "airfly <name>": a plane OSE's hangar built (craft-plane-<name>.json) flown in the air with SAS off, so OSE can
+    // fly the same inputs from KSP2's state and compare how each plane answers its controls. The runway runs
+    // ("jetfly") never get there: SAS porpoises the hangar planes back into the runway.
+    //   spool  on Runway_1, brakes on, engines staged at full throttle, 10 s
+    //   place  teleported onto an equatorial orbit whose apoapsis is `Altitude` up, moving `Speed` m/s east over the
+    //          ground. The craft keeps its attitude in the celestial frame, so the spot is turned about Kerbin's axis
+    //          (up to three teleports) until its nose lies along the new velocity: level, heading east, wings level
+    //   hold   SAS prograde (surface), full throttle, 4 s
+    //   free   SAS off, hands off, 3 s
+    //   pitch  pitch +0.5 for 1 s, then hands off 4 s
+    //   roll   roll +0.5 for 1 s, then hands off 4 s
+    //   yaw    yaw +0.5 for 1 s, then hands off 4 s
+    // Logged every tick: airfly-trace.csv (phase, speed, altitude, attitude quaternion and spin in the body's
+    // frame, surface velocity, gravity, inputs, thrust), airfly-forces.csv (every part's airflow forces) and
+    // airfly-surfaces.csv (each control surface's deflection). Only inputs, staging, SAS and the teleport are
+    // used; physics is never modified.
+    public static class AirFly
+    {
+        static GameInstance G => GameManager.Instance?.Game;
+        static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+        public const double Altitude = 3000, Speed = 140, Mu = 3.5316e12, KerbinRadius = 600000;
+
+        // the nose's angle above the horizontal velocity, degrees, in the plane of up and the velocity
+        static double NoseAngle(VesselComponent v)
+        {
+            var frame = G.UniverseModel.inertialReferenceFrame.bodyMotionFrame;
+            var q = frame.localFrame.ToLocalRotation(v.ControlTransform.Rotation);
+            var nose = q * new Vector3d(0, 1, 0);
+            var up = -Vector.Reframed(v.gravityForPos, frame.localFrame).vector.normalized;
+            var sv = Vector.Reframed(v.SurfaceVelocity, frame.localFrame).vector;
+            var h = (sv - up * Vector3d.Dot(sv, up)).normalized;
+            return Math.Atan2(Vector3d.Dot(nose, up), Vector3d.Dot(nose, h)) * 180 / Math.PI;
+        }
+
+        static IEnumerator Place(VesselComponent vessel, double argPe, double inertialSpeed, Action<string> mark)
+        {
+            double r = KerbinRadius + Altitude;
+            double a = 1.0 / (2.0 / r - inertialSpeed * inertialSpeed / Mu);
+            double e = (r - a) / a;
+            var state = new KeplerOrbitState
+            {
+                referenceBodyGuid = "Kerbin", semiMajorAxis = a, eccentricity = e, inclination = 0, longitudeOfAscendingNode = 0,
+                argumentOfPeriapsis = argPe, meanAnomalyAtEpoch = Math.PI, epoch = G.UniverseModel.UniverseTime,
+            };
+            G.SpaceSimulation.TeleportSimObjectToOrbit(vessel.SimulationObject, state, true);
+            for (int i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+            var v = G.ViewController.GetActiveSimVessel();
+            mark("placed argPe " + argPe.ToString("F2", Inv) + ": alt " + v.AltitudeFromSeaLevel.ToString("F0", Inv) + " terrain " + v.AltitudeFromTerrain.ToString("F0", Inv)
+                + " srf " + v.SrfSpeedMagnitude.ToString("F1", Inv) + " vs " + v.VerticalSrfSpeed.ToString("F1", Inv) + " nose " + NoseAngle(v).ToString("F2", Inv)
+                + " roll " + v.Roll_HorizonRelative.ToString("F2", Inv) + " heading " + v.Heading.ToString("F1", Inv));
+        }
+
+        public static IEnumerator Run(MonoBehaviour host, VesselComponent vessel, string dir, Action<string> mark)
+        {
+            var input = G.ViewController.flightInputHandler;
+            string phase = "spool";
+            bool logging = false;
+            IEnumerator Log()
+            {
+                using (var w = new StreamWriter(Path.Combine(dir, "out", "airfly-trace.csv"), false))
+                using (var fw = new StreamWriter(Path.Combine(dir, "out", "airfly-forces.csv"), false))
+                using (var dw = new StreamWriter(Path.Combine(dir, "out", "airfly-surfaces.csv"), false))
+                {
+                    ReentryOrbit.forcesHeader = false;
+                    dw.WriteLine("t,part,index,deflection_deg");
+                    var deflection = typeof(Module_ControlSurface).GetField("_deflection", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    w.WriteLine("t,phase,srf_speed,vspeed,alt_m,alt_terrain_m,pitch_deg,roll_deg,heading_deg,nose_deg,mass_t,qx,qy,qz,qw,wx,wy,wz,vx,vy,vz,gx,gy,gz,sas,in_pitch,in_roll,in_yaw,throttle,final_thrust_kn,mach,density,situation,ut");
+                    double start = G.UniverseModel.UniverseTime, last = double.NegativeInfinity;
+                    while (logging)
+                    {
+                        yield return new WaitForFixedUpdate();
+                        var v = G.ViewController.GetActiveSimVessel();
+                        if (v == null) continue;
+                        double ut = G.UniverseModel.UniverseTime;
+                        if (ut <= last) continue;
+                        last = ut;
+                        double thrust = 0;
+                        foreach (var part in v.SimulationObject.PartOwner.Parts)
+                            if (part.TryGetModuleData<PartComponentModule_Engine, Data_Engine>(out var de)) thrust += de.FinalThrustValue;
+                        string F(double x) => x.ToString("R", Inv);
+                        var c = v.flightCtrlState;
+                        float tt = (float)(ut - start);
+                        ReentryOrbit.LogForces(v, fw, tt);
+                        var frame = G.UniverseModel.inertialReferenceFrame.bodyMotionFrame;
+                        var q = frame.localFrame.ToLocalRotation(v.ControlTransform.Rotation);
+                        var wv = Vector.Reframed(frame.ToRelativeAngularVelocity(v.AngularVelocityMassAvg), frame.localFrame).vector;
+                        var sv = Vector.Reframed(v.SurfaceVelocity, frame.localFrame).vector;
+                        var gv = Vector.Reframed(v.gravityForPos, frame.localFrame).vector;
+                        int pi = 0;
+                        foreach (var part in v.SimulationObject.PartOwner.Parts)
+                        {
+                            if (G.SpaceSimulation.TryGetViewObject(part.SimulationObject, out var view))
+                            {
+                                var cs = view.GetComponent<Module_ControlSurface>();
+                                if (cs != null)
+                                    dw.WriteLine(string.Join(",", new[] { tt.ToString("F3", Inv), part.Name, pi.ToString(Inv), F((float)deflection.GetValue(cs)) }));
+                            }
+                            pi++;
+                        }
+                        w.WriteLine(string.Join(",", new[] {
+                            F(ut - start), phase, F(v.SrfSpeedMagnitude), F(v.VerticalSrfSpeed), F(v.AltitudeFromSeaLevel), F(v.AltitudeFromTerrain),
+                            F(v.Pitch_HorizonRelative), F(v.Roll_HorizonRelative), F(v.Heading), F(NoseAngle(v)), F(v.totalMass),
+                            F(q.x), F(q.y), F(q.z), F(q.w), F(wv.x), F(wv.y), F(wv.z), F(sv.x), F(sv.y), F(sv.z), F(gv.x), F(gv.y), F(gv.z),
+                            v.Autopilot != null && v.Autopilot.Enabled ? "1" : "0", F(c.pitch), F(c.roll), F(c.yaw), F(c.mainThrottle),
+                            F(thrust), F(v.MachNumber), F(v.AtmDensity), v.Situation.ToString(), F(ut) }));
+                    }
+                }
+            }
+            void Phase(string name) { phase = name; mark("airfly " + name); }
+
+            // spool up on the runway
+            Phase("spool");
+            SetGroup(KSPActionGroup.Brakes, true);
+            input.OverrideInputMaxThrottle(true);
+            vessel.ActivateNextStage();
+            yield return new WaitForSeconds(10f);
+
+            // the ground's own eastward speed here, scaled to the new height
+            double rNow = KerbinRadius + vessel.AltitudeFromSeaLevel;
+            double rot = vessel.OrbitalSpeed * (KerbinRadius + Altitude) / rNow;
+            double speed = rot + Speed;
+            mark("ground speed of rotation here " + vessel.OrbitalSpeed.ToString("F2", Inv) + ", inertial speed at apoapsis " + speed.ToString("F2", Inv));
+            Phase("place");
+            yield return Place(vessel, 0, speed, mark);
+            vessel = G.ViewController.GetActiveSimVessel();
+            double n0 = NoseAngle(vessel);
+            if (Math.Abs(n0) > 1)
+            {
+                yield return Place(vessel, n0, speed, mark);
+                vessel = G.ViewController.GetActiveSimVessel();
+                double n1 = NoseAngle(vessel);
+                if (Math.Abs(n1) > Math.Abs(n0) * 0.5)
+                {
+                    yield return Place(vessel, -n0, speed, mark);
+                    vessel = G.ViewController.GetActiveSimVessel();
+                }
+            }
+            SetGroup(KSPActionGroup.Brakes, false);
+            if (G.ViewController.TryGetActiveVehicle(out var vehicle)) vehicle.SetSpeedDisplayMode(SpeedDisplayMode.Surface);
+            vessel.SetAutopilotEnableDisable(true);
+            vessel.SetAutopilotMode(AutopilotMode.Prograde);
+            logging = true;
+            var logger = host.StartCoroutine(Log());
+            Phase("hold");
+            yield return new WaitForSeconds(4f);
+
+            Phase("free");
+            vessel.SetAutopilotEnableDisable(false);
+            yield return new WaitForSeconds(3f);
+            foreach (var axis in new[] { "pitch", "roll", "yaw" })
+            {
+                Phase(axis);
+                if (axis == "pitch") InputHolder.Pitch = 0.5f; else if (axis == "roll") InputHolder.Roll = 0.5f; else InputHolder.Yaw = 0.5f;
+                yield return new WaitForSeconds(1f);
+                InputHolder.Clear();
+                yield return new WaitForSeconds(4f);
+            }
+            logging = false;
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            host.StopCoroutine(logger);
+        }
+
+        static void SetGroup(KSPActionGroup group, bool on)
+        {
+            if (G.ViewController.TryGetActiveVehicle(out var v)) v.ControllableActionGroups?.SetGroup(group, on);
+        }
+    }
+}
