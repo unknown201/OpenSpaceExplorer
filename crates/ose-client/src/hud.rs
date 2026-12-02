@@ -670,6 +670,8 @@ pub fn update(doc: &Document, s: &HudState) {
         };
         set(doc, "fh-comm-text", &text);
         el.class_list().toggle_with_force("on", cls == "on").ok();
+        el.set_attribute("title", control_tooltip(f.has_control, f.comm_connected))
+            .ok();
     }
     lit(
         doc,
@@ -1684,6 +1686,17 @@ impl FlightRecords {
     }
 }
 
+/// The flight cluster's control-state tooltip (KSP2's `HUD/Tooltips/Commnet/*`, from the command module's
+/// `CommandControlState`): a vessel that cannot be controlled lacks a link to the KSC (a probe out of range)
+/// or any means of control.
+pub fn control_tooltip(has_control: bool, comm_connected: bool) -> &'static str {
+    match (has_control, comm_connected) {
+        (true, _) => "Full Control: Have control and connected to CommNet. Full flight functionality available.",
+        (false, false) => "No CommNet: Out of range for CommNet. Manual controls and maneuvering unavailable.",
+        (false, true) => "No Control: Vehicle lacks means to be controlled. All functions unavailable.",
+    }
+}
+
 /// An orbit whose periapsis is at or below the body's highest terrain (KSP2's crash-course check).
 pub fn on_crash_course(orbit: &ose_net::OrbitElements, body: &ose_net::BodyInfo) -> bool {
     let pe = orbit.semi_major_axis_m * (1.0 - orbit.eccentricity);
@@ -2633,6 +2646,13 @@ pub fn players_html(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_control_tooltip_names_ksp2s_control_states() {
+        assert!(control_tooltip(true, false).starts_with("Full Control"));
+        assert!(control_tooltip(false, false).starts_with("No CommNet"));
+        assert!(control_tooltip(false, true).starts_with("No Control"));
+    }
+
     #[test]
     fn an_orbit_below_the_highest_terrain_is_a_crash_course() {
         let mun = ose_net::BodyInfo {
