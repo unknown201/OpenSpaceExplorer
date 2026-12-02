@@ -161,6 +161,7 @@ fn part_control(v: &Value) -> Option<ose_data::flight_geometry::PartControl> {
     let mut c = ose_data::flight_geometry::PartControl::default();
     let mut any = part_wheel_steering(v, &mut c);
     any |= part_wheel_motor(v, &mut c);
+    any |= part_wheel_suspension(v, &mut c);
     let Some(d) = find(v) else {
         return any.then_some(c);
     };
@@ -248,6 +249,26 @@ fn module_data<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
         Value::Array(a) => a.iter().find_map(|x| module_data(x, name)),
         _ => None,
     }
+}
+
+/// A wheel's suspension as built (`Data_WheelSuspension`), into `c`: with `autoSpringDamper` off, the spring and
+/// damper tweakables it keeps; true when it is off.
+fn part_wheel_suspension(v: &Value, c: &mut ose_data::flight_geometry::PartControl) -> bool {
+    let Some(m) = module_data(v, "Data_WheelSuspension") else {
+        return false;
+    };
+    let stored = |k: &str| m[k].get("storedValue").cloned().unwrap_or(Value::Null);
+    if stored("autoSpringDamper").as_bool() != Some(false) {
+        return false;
+    }
+    let (Some(k), Some(d)) = (
+        stored("springTweakable").as_f64(),
+        stored("damperTweakable").as_f64(),
+    ) else {
+        return false;
+    };
+    c.wheel_suspension_manual = Some((k, d));
+    true
 }
 
 /// A wheel's motor and brakes as built (`Data_WheelMotor`, `Data_WheelBrakes`), into `c`; true when they

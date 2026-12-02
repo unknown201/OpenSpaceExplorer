@@ -23,6 +23,7 @@
                        half throttle full steer 10 s; every wheel logged (taxi-wheels.csv, taxi-geometry.csv, and every part's PhysX rigidbody in bodies.csv)
          strike gear   the truck with one of every gear, leg and rover wheel part on its roof (craft-gear.json):
                        every part's PhysX rigidbody (bodies.csv)
+         strike roverline  the stock rover driving straight: half wheel throttle 10 s, full 5 s, brakes 6 s
          strike stack  pod, tanks and Swivel set down upright on Runway_1 at 4 m/s
          strike taxi   Stock04_Jet ground handling: settle, speed up to 25 m/s, coast, brake, full steering at
                        10 m/s, stop; every wheel logged each tick (taxi-wheels.csv)
@@ -45,11 +46,11 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $pilotDir = Join-Path $Ksp2 "BepInEx\ose-parity"
 $plugin = Join-Path $Ksp2 "BepInEx\plugins\OSE.ParityPilot.dll"
 $campaign = Join-Path $env:USERPROFILE "AppData\LocalLow\Intercept Games\Kerbal Space Program 2\Saves\SinglePlayer\OSE Parity"
-$outNames = @{ "strike tail" = "ksp2-strike-tail"; "strike belly" = "ksp2-strike-belly"; "strike land" = "ksp2-strike-land"; "strike stack" = "ksp2-strike-stack"; "strike taxi" = "ksp2-strike-taxi"; "strike truck" = "ksp2-strike-truck"; "strike rover" = "ksp2-strike-rover"; "strike gear" = "ksp2-strike-gear" }
+$outNames = @{ "strike tail" = "ksp2-strike-tail"; "strike belly" = "ksp2-strike-belly"; "strike land" = "ksp2-strike-land"; "strike stack" = "ksp2-strike-stack"; "strike taxi" = "ksp2-strike-taxi"; "strike truck" = "ksp2-strike-truck"; "strike rover" = "ksp2-strike-rover"; "strike gear" = "ksp2-strike-gear"; "strike roverline" = "ksp2-strike-roverline" }
 
 if (-not (Test-Path $pilotDir)) { throw "No ${pilotDir}: the parity pilot (BepInEx) is not installed in KSP2." }
 if (Get-Process -Name "KSP2_x64" -ErrorAction SilentlyContinue) { throw "KSP2 is running; close it first." }
-foreach ($s in $Scenarios) { if (-not $outNames.ContainsKey($s)) { throw "Unknown scenario '$s' (strike tail|belly|land|stack|taxi|truck|rover|gear)." } }
+foreach ($s in $Scenarios) { if (-not $outNames.ContainsKey($s)) { throw "Unknown scenario '$s' (strike tail|belly|land|stack|taxi|truck|rover|roverline|gear)." } }
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $work = Join-Path $env:TEMP "ose-parity-$stamp"
