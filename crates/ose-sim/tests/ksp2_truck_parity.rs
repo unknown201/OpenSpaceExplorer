@@ -83,9 +83,10 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
         assert!((ours - ksp2).abs() < 0.12 * ksp2, "{ours:.2} m/s vs {ksp2}");
     }
     // brakes from 14 m/s: KSP2's truck pitched onto its front wheels, bottomed them out, bounced and stood on its
-    // nose (74°). Ours, its front wheels braking on all they carry once bottomed out, rears up to 58° and
-    // drops back (it dipped 9° while a bottomed-out wheel's load went to its frictionless hard stop); its springs
-    // are critically damped where KSP2's bounce (`Module_WheelSuspension` auto spring), so it does not go over
+    // nose (88°), pivoting where its tilted wheel colliders' rays met the ground, behind the tyres, until its
+    // cab touched (strike truck "-springs"). On KSP2's automatic spring and those rays, ours follows it to 30° in
+    // the first second and rears to 48° from this 8% slower drive, 65° braking from KSP2's 14.5 m/s, then drops
+    // back (KSP2's front wheels jitter between sticking and slipping and walk it on over)
     u.set_drive(v, 0.0, 0.0, true);
     let mut dip: f64 = 0.0;
     // (the 8 s KSP2's run held them)

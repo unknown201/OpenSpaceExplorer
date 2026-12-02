@@ -191,6 +191,116 @@ pub fn inverse_effective_mass(
 pub const LEG_FRICTION_LIMIT: f64 = 1.0;
 pub const LEG_FRICTION_ADHERENT_MPS: f64 = 0.1;
 
+/// A wheel's automatic spring between steps (`Module_WheelSuspension` and its `SuspensionLoadBalancer`).
+#[derive(Clone, Debug, Default)]
+pub struct WheelSpring {
+    /// The weight it is sized for, t-weight (`sprungMassGravity`), eased toward its share a tonne a step.
+    pub sprung: f64,
+    /// `autoBoost`, `springTweakable` once set, and the spring, kN/m, and damper, kN·s/m, in its collider.
+    pub auto_boost: f64,
+    pub spring: f64,
+    pub collider_spring: f64,
+    pub collider_damper: f64,
+}
+
+/// `springTweakable` and `damperTweakable` as KSP2 saves them on a craft's wheels (0.50 ± 0.004).
+const SPRING_TWEAK: f64 = 0.5;
+const DAMPER_TWEAK: f64 = 0.5;
+
+/// `Module_WheelSuspension.BoostCurve`.
+fn boost_curve(b: f64, power: f64) -> f64 {
+    let x = 1.0 / (1.0 - 2.0 / b.clamp(0.0, 2.0).powf(power.clamp(0.01, 1.0))).abs();
+    (x.clamp(0.01, 1e7) * 10.0).round() / 10.0
+}
+
+fn inverse_lerp(a: f64, b: f64, v: f64) -> f64 {
+    if a != b {
+        ((v - a) / (b - a)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// `Math.Round` / `Mathf.Round`: halves to even.
+fn round_even(x: f64) -> f64 {
+    x.round_ties_even()
+}
+
+impl WheelSpring {
+    /// One step of KSP2's automatic spring for a wheel on the ground: `SuspensionLoadBalancer` sizes it for the
+    /// craft's weight (`vessel_t` tonnes at `gee` standard gravities) over the `grounded` parts touching the
+    /// ground, `SuspensionSpringUpdate` stiffens it with its `compression` (share of `travel`), and the
+    /// wheel collider takes the new spring and damper only once they move by more than 3 and 1.05.
+    /// Returns the collider's spring, kN/m, and damper, kN·s/m (strike legs-runway run 3,
+    /// `legs-wheels.csv`: spring force = spring × depth, 21 kN/m × 0.441 m = 9.26 kN).
+    pub fn step(
+        &mut self,
+        s: &ose_data::SuspensionSpring,
+        compression: f64,
+        vessel_t: f64,
+        gee: f64,
+        grounded: usize,
+        dt: f64,
+    ) -> (f64, f64) {
+        // SuspensionSpringUpdate sizes the spring for last step's sprung weight; the balancer moves it after
+        // (strike truck "-springs": the spring trails the sprung weight by a step or two).
+        let sized_for = self.sprung;
+        // SuspensionLoadBalancer.FixedUpdate (on the ground)
+        let weight = round_even(vessel_t * gee * 10.0) / 10.0;
+        let share = round_even(100.0 / grounded.max(1) as f64) / 100.0;
+        let target = (weight * share).max(0.5);
+        self.sprung = if (self.sprung - target).abs() > 1.0 {
+            if self.sprung < target {
+                (self.sprung + 1.0).min(target)
+            } else {
+                (self.sprung - 1.0).max(target)
+            }
+        } else {
+            target
+        };
+        let sized_for = if sized_for > 0.0 {
+            sized_for
+        } else {
+            self.sprung
+        };
+        let c = compression.clamp(0.0, 1.0);
+        let clamp_max = 2000.0 + 8000.0 * inverse_lerp(50.0, 200.0, vessel_t);
+        if !s.auto_boost {
+            self.auto_boost = 0.0;
+        } else if c > 0.8 {
+            self.auto_boost = (self.auto_boost + 0.2 * dt).clamp(0.85, 2.0);
+        } else if c < 0.4 {
+            self.auto_boost = (self.auto_boost - 0.2 * dt).max(0.0);
+        }
+        let boost = 1.0 + (c * boost_curve(gee, 1.0)).clamp(-1.0, 0.5);
+        // The spring and damper tweakables a craft is saved with: the strike truck flies 0.502 / 0.504 and the
+        // gear craft 0.496 / 0.496, and neither moves in flight (strike truck "-springs" taxi-wheels.csv). The
+        // damper carries no load fudge there either (its `sprungMass` stays 0), so
+        // damper = sqrt(spring × damperRatio) × damperTweakable: 64 kN/m on the truck -> 6 kN·s/m.
+        let mut spring = (SPRING_TWEAK
+            * s.spring_ratio
+            * sized_for
+            * boost_curve(boost, s.boost_ratio + self.auto_boost))
+        .clamp(0.01, clamp_max);
+        let mut damper = (spring * s.damper_ratio).clamp(0.01, clamp_max).sqrt() * DAMPER_TWEAK;
+        // adjustForHighGee (every stock wheel), above 1.5 g
+        if gee > 1.5 {
+            spring *= 3.0;
+            damper *= 1.2;
+        }
+        let damper = round_even(damper).max(0.1);
+        let spring = round_even(spring).max(0.1);
+        self.spring = spring;
+        if (spring - self.collider_spring).abs() > 3.0 {
+            self.collider_spring = spring;
+        }
+        if (damper - self.collider_damper).abs() > 1.05 {
+            self.collider_damper = damper;
+        }
+        (self.collider_spring.max(1.0), self.collider_damper)
+    }
+}
+
 /// Implicit spring/damper force, critically damped: a spring that carries `mass` pushed in `sag` of its
 /// `travel` (KSP2's automatic spring, `Module_WheelSuspension.SuspensionSpringUpdate`, is sized from the
 /// mass each wheel carries).
@@ -226,6 +336,11 @@ impl Structure {
         self.surface_loads.clear();
         self.water_strikes.clear();
         self.jets.clear();
+        let grounded = self
+            .suspension_compression_m
+            .iter()
+            .filter(|&&c| c > 0.0)
+            .count();
         self.suspension_compression_m.fill(0.0);
         propulsion.per_part_contacts = true;
         p.splashed = false;
@@ -434,7 +549,17 @@ impl Structure {
                             -half.z * lowest(nl.z),
                         );
                     // a wheel stands on its collider's rim, under its hub along the ground's normal
-                    let bottom = if self.is_wheel(i) {
+                    let bottom = if self.part_ids[i].starts_with("wheel_") {
+                        // a rover wheel is Unity's WheelCollider: a ray down its suspension axis, the
+                        // part's -Y, meeting the ground a radius below the hub along it. Tilted, the ray
+                        // lands behind the tyre's lowest point: braked onto its nose, the strike truck pivots
+                        // there, its weight nearly over its front wheels at 45°, and goes over
+                        self.wheel_hub(i)
+                            - crate::rigid::to_vessel(crate::aero::rotate(
+                                self.part_rot[i],
+                                DVec3::new(0.0, 1.0, 0.0),
+                            )) * gear.radius_m
+                    } else if self.is_wheel(i) {
                         self.wheel_hub(i) - nl * gear.radius_m
                     } else {
                         bottom
@@ -454,15 +579,49 @@ impl Structure {
                         ),
                         _ => (mass.mass_t / gear_count as f64, 0.5 * gear.suspension_m),
                     };
-                    let push = suspension_force(
-                        compression,
-                        speed,
-                        gear.suspension_m,
-                        sag,
-                        sprung,
-                        gravity,
-                        dt,
-                    );
+                    let push = match (gear.leg, wheel_share(i)) {
+                        // a wheel on KSP2's automatic spring (`WheelSpring`): spring times depth, damper
+                        // against the rate it is pushed in, no further than its travel
+                        // (rover wheels for now: the planes' gear keep the spring their runway runs are
+                        // matched on)
+                        (false, Some(_))
+                            if compression > 0.0 && self.part_ids[i].starts_with("wheel_") =>
+                        {
+                            // Unity's WheelCollider casts along its suspension axis, the part's -Y: tilted
+                            // from the ground's normal its spring is pushed in further for the same depth and
+                            // bottoms out sooner, carrying the ground's push only by its cosine (strike truck
+                            // "-springs": on its nose at 45° the front wheels sat at 0.48 travel taking 39 kN,
+                            // 250 kN/m × 0.21 m × cos 45°)
+                            let axis = world(
+                                frame,
+                                crate::rigid::to_vessel(crate::aero::rotate(
+                                    self.part_rot[i],
+                                    DVec3::new(0.0, 1.0, 0.0),
+                                )),
+                            );
+                            let cos = axis.normalized().dot(n).clamp(0.2, 1.0);
+                            let along = (compression / cos).min(gear.suspension_m);
+                            let (k, d) = self.wheel_springs[i].step(
+                                &gear.spring,
+                                along / gear.suspension_m.max(1e-6),
+                                mass.mass_t,
+                                gravity / ose_data::G0,
+                                // (last step's; a craft just set down on all its gear)
+                                if grounded > 0 { grounded } else { gear_count },
+                                dt,
+                            );
+                            (k * along * cos - d * speed).max(0.0)
+                        }
+                        _ => suspension_force(
+                            compression,
+                            speed,
+                            gear.suspension_m,
+                            sag,
+                            sprung,
+                            gravity,
+                            dt,
+                        ),
+                    };
                     let force = n * push;
                     // the foot grips the ground: friction against its sliding, up to `FrictionLimit` times
                     // the load, rising from nothing over the first `FrictionAdherent` m/s of slide
@@ -512,9 +671,16 @@ impl Structure {
                                 slope_acc: [0.0, 0.0],
                             };
                             let vb = [foot_v.dot(ahead), foot_v.dot(right)];
-                            // bottomed out, the wheel still carries what its hard stop takes, on its tyre
-                            // (KSP2's front truck wheels at 0 travel took 76 kN each braking onto its nose)
-                            let carried = load + self.wheel_bottom_kn[i];
+                            // bottomed out, a gear wheel still carries what its hard stop takes, on its tyre.
+                            // A rover wheel on KSP2's automatic spring grips on its spring alone, k × travel at
+                            // most, as Unity's WheelCollider does: the strike truck's front wheels, bottomed out
+                            // braking onto its nose, reported 98 kN at most, its 243 kN/m spring over 0.44 m
+                            // (counting the hard stop too, ours took 250 kN each and threw the truck off its feet)
+                            let carried = if self.part_ids[i].starts_with("wheel_") {
+                                load
+                            } else {
+                                load + self.wheel_bottom_kn[i]
+                            };
                             let (f, _) =
                                 p.drive.wheels[k].tyre_step(&ground, vb, carried / gravity, dt);
                             ahead * f[0] + right * f[1]
@@ -884,7 +1050,13 @@ impl Structure {
             .fold(0.0, f64::max);
         p.r = p.r + p.r.normalized() * penetration;
         let up = p.r.normalized();
-        let aligned = if p.level {
+        let aligned = if p.level && !p.drive.wheels.is_empty() {
+            // a level craft on its wheels comes to rest at the pitch it stands at (the drive lays it there once
+            // landed): rocking on its springs after braking, it slows at each end of its swing without resting
+            // there, or it would snap level from 9° nose up
+            (p.facing.dot(up).clamp(-1.0, 1.0).asin() - p.drive.rest_pitch_rad).abs()
+                < 1.5_f64.to_radians()
+        } else if p.level {
             p.facing.dot(up).abs() < 0.2
         } else {
             p.facing.dot(up) > 0.98
