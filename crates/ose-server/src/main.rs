@@ -449,6 +449,9 @@ struct Shared {
     flying: Mutex<std::collections::HashMap<u64, u64>>,
     /// The vessel each player's view follows (`ClientMessage::Viewing`), for what they are sent in full.
     viewing: Mutex<std::collections::HashMap<u64, u64>>,
+    /// Vessel id -> the time of the node its owner was last told it is near (KSP2's
+    /// `CheckIfActiveManeuverNodeIsCloseOnInactiveVessel`, once per node).
+    near_node_told: Mutex<std::collections::HashMap<u64, f64>>,
     /// `--test-probe`: hand each player a probe on connecting (browser test fixtures only).
     test_probe: bool,
     allow_guest_accounts: bool,
@@ -755,6 +758,7 @@ async fn main() -> anyhow::Result<()> {
         last_roster: Mutex::new(None),
         flying: Mutex::new(std::collections::HashMap::new()),
         viewing: Mutex::new(std::collections::HashMap::new()),
+        near_node_told: Mutex::new(std::collections::HashMap::new()),
         test_probe: args.test_probe,
         allow_guest_accounts: args.allow_guest_accounts,
         steps: std::sync::atomic::AtomicU64::new(0),
@@ -1039,9 +1043,37 @@ fn maintain_registry(s: &Shared) {
     }
     list.retain(|&(e, _, _)| u.vessel(e).is_some());
     let ut = u.ut();
+    // KSP2 tells you when a vessel you are not flying comes within a minute of its next maneuver node
+    // (`ManeuverPlanComponent.CheckIfActiveManeuverNodeIsCloseOnInactiveVessel`): once per node.
+    let mut near = Vec::new();
+    {
+        let playing = s.playing.lock().expect("playing lock");
+        let flying = s.flying.lock().expect("flying lock");
+        let mut told = s.near_node_told.lock().expect("near-node lock");
+        told.retain(|id, _| list.iter().any(|v| v.1 == *id));
+        for &(e, id, owner) in list.iter() {
+            let Some(p) = owner.filter(|p| playing.contains(p)) else {
+                continue;
+            };
+            let Some(node) = u.scheduled_burns(e).first().map(|b| b.ut) else {
+                continue;
+            };
+            if !near_node_due(
+                node,
+                ut,
+                flying.get(&p) == Some(&id),
+                told.get(&id).copied(),
+            ) {
+                continue;
+            }
+            told.insert(id, node);
+            let name = u.vessel(e).map(|v| v.0.name.clone()).unwrap_or_default();
+            near.push((p, id, name));
+        }
+    }
     drop(list);
     drop(u);
-    if lost.is_empty() {
+    if lost.is_empty() && near.is_empty() {
         return;
     }
     let players: Vec<u64> = s
@@ -1052,6 +1084,9 @@ fn maintain_registry(s: &Shared) {
         .copied()
         .collect();
     let mut pending = s.pending.lock().expect("pending lock");
+    for (p, vessel, name) in near {
+        pending.push((p, ServerMessage::NearManeuver { vessel, name }));
+    }
     for (vessel, losses) in lost {
         for &p in &players {
             pending.push((
@@ -1064,6 +1099,12 @@ fn maintain_registry(s: &Shared) {
             ));
         }
     }
+}
+
+/// Whether to tell a vessel's owner it is near its next maneuver node: within a minute of it, not the vessel
+/// they are flying, and not already told about this node.
+fn near_node_due(node_ut: f64, ut: f64, flown: bool, told: Option<f64>) -> bool {
+    !flown && node_ut - 60.0 <= ut && told != Some(node_ut)
 }
 
 async fn ws_upgrade(
@@ -5781,6 +5822,27 @@ mod tests {
                 prev = Some(g);
             }
         }
+    }
+
+    #[test]
+    fn an_inactive_vessel_is_announced_once_a_minute_before_its_node() {
+        assert!(
+            !super::near_node_due(1000.0, 900.0, false, None),
+            "too early"
+        );
+        assert!(super::near_node_due(1000.0, 940.0, false, None));
+        assert!(
+            !super::near_node_due(1000.0, 940.0, true, None),
+            "the one being flown"
+        );
+        assert!(
+            !super::near_node_due(1000.0, 950.0, false, Some(1000.0)),
+            "already told"
+        );
+        assert!(
+            super::near_node_due(2000.0, 1950.0, false, Some(1000.0)),
+            "the next node"
+        );
     }
 
     #[test]
