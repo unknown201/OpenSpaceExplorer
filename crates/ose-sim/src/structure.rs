@@ -3117,7 +3117,8 @@ impl Structure {
         let level = self.level;
         let place = |r: DVec3| -> [f64; 2] {
             if level {
-                [r.y, r.x]
+                // a level craft's belly is craft +Z, toward the ground, so its craft +X is to its left
+                [r.y, -r.x]
             } else {
                 [r.x * f0 - r.z * f1, -(r.x * f1 + r.z * f0)]
             }
