@@ -20,7 +20,7 @@
          strike belly  the same with the gear raised: a belly landing
          strike tail   Stock04_Jet cut at 38 m/s, stick held full back to 8 m/s: it rotates onto its tail
          strike truck  Stock09_Truck (Crater Crusher) on Runway_1 on its wheel motors: drive 15 s, coast, brake,
-                       half throttle full steer 10 s; every wheel logged (taxi-wheels.csv, taxi-geometry.csv)
+                       half throttle full steer 10 s; every wheel logged (taxi-wheels.csv, taxi-geometry.csv, and every part's PhysX rigidbody in bodies.csv)
          strike stack  pod, tanks and Swivel set down upright on Runway_1 at 4 m/s
          strike taxi   Stock04_Jet ground handling: settle, speed up to 25 m/s, coast, brake, full steering at
                        10 m/s, stop; every wheel logged each tick (taxi-wheels.csv)

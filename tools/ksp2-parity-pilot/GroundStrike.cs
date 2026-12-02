@@ -59,12 +59,42 @@ namespace OpenSpaceExplorer.Validation
         // Where the craft stands on its wheels (taxi-geometry.csv), in the root part's frame: every part's
         // rigidbody mass and centre of mass, the craft's centre of mass, and each wheel's ground contact point,
         // collider centre and how far its suspension is out.
+        // Every part's rigidbody as PhysX has it (bodies.csv), in the root part's frame: mass, centre of mass, the
+        // inertia tensor after RigidbodyBehavior's tensor scaling and before it (_unscaledInertiaTensor), the tensor's
+        // rotation and the body's rotation. Physicsless parts name the body they share.
+        static void Bodies(VesselComponent v, Transform root, string dir)
+        {
+            var unscaled = typeof(RigidbodyBehavior).GetField("_unscaledInertiaTensor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            using (var w = new StreamWriter(Path.Combine(dir, "out", "bodies.csv"), false))
+            {
+                w.WriteLine("index,part,physics_mode,body_of,mass,comx,comy,comz,ix,iy,iz,irx,iry,irz,irw,ux,uy,uz,rx,ry,rz,rw");
+                var first = new Dictionary<Rigidbody, int>();
+                foreach (var (i, part, frame) in Parts(v))
+                {
+                    var pb = frame != null ? frame.GetComponent<PartBehavior>() : null;
+                    var rbb = pb?.Rigidbody;
+                    var body = rbb?.activeRigidBody;
+                    if (body == null) { w.WriteLine(i.ToString(Inv) + "," + part.Name + "," + part.PhysicsMode + ",none"); continue; }
+                    bool shared = first.TryGetValue(body, out var owner);
+                    if (!shared) first[body] = i;
+                    var c = root.InverseTransformPoint(body.worldCenterOfMass);
+                    var I = body.inertiaTensor;
+                    var r = body.inertiaTensorRotation;
+                    var u = unscaled != null ? (Vector3)unscaled.GetValue(rbb) : Vector3.zero;
+                    var q = Quaternion.Inverse(root.rotation) * body.rotation;
+                    w.WriteLine(string.Join(",", new[] { i.ToString(Inv), part.Name, part.PhysicsMode.ToString(), shared ? owner.ToString(Inv) : "",
+                        F(body.mass), F(c.x), F(c.y), F(c.z), F(I.x), F(I.y), F(I.z), F(r.x), F(r.y), F(r.z), F(r.w), F(u.x), F(u.y), F(u.z), F(q.x), F(q.y), F(q.z), F(q.w) }));
+                }
+            }
+        }
+
         static void Geometry(VesselComponent v, string dir)
         {
             if (v == null) return;
             Transform root = null;
             foreach (var (_, _, frame) in Parts(v)) { root = frame; break; }
             if (root == null) return;
+            try { Bodies(v, root, dir); } catch (Exception e) { File.WriteAllText(Path.Combine(dir, "out", "bodies.csv"), "# " + e); }
             using (var w = new StreamWriter(Path.Combine(dir, "out", "taxi-geometry.csv"), false))
             {
                 w.WriteLine("kind,index,name,mass_t,x,y,z");
