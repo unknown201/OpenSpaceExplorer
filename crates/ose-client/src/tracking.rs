@@ -22,7 +22,22 @@ pub struct Row {
     pub owner_rgb: String,
     /// What it is, for its map icon and the station's filters: "vessel", "debris", "eva" or "flag".
     pub kind: &'static str,
+    /// Marked a favorite (KSP2's object picker: a middle click).
+    pub favorite: bool,
 }
+
+/// The station's favorites key for a vessel or a body, as kept in this browser.
+pub fn favorite_key(vessel: Option<u64>, body: Option<&str>) -> Option<String> {
+    match (vessel, body) {
+        (Some(id), _) => Some(format!("v:{id}")),
+        (None, Some(name)) => Some(format!("b:{name}")),
+        _ => None,
+    }
+}
+
+/// KSP2's empty Favorites list (`Menu/TrackingStation/ObjectPicker/EmptyFavorites`).
+pub const EMPTY_FAVORITES: &str =
+    "Want to keep your favorite objects handy? Press MMB to favorite an object.";
 
 /// Situation as the original names it: the flight model's when the vessel is under it, otherwise from its
 /// orbit (a periapsis inside the atmosphere or the ground is sub-orbital).
@@ -153,7 +168,7 @@ pub fn render_list(
     let mut html = String::new();
     for r in rows {
         html.push_str(&format!(
-            "<li class=\"ts-vessel{mine}{sel} {kind}\" data-ose=\"ts-vessel\" data-ose-id=\"{id}\">\
+            "<li class=\"ts-vessel{mine}{sel}{fav} {kind}\" data-ose=\"ts-vessel\" data-ose-id=\"{id}\">\
              <span class=\"name\">{name}</span><span class=\"meta\">{body} \u{b7} {sit} \u{b7} {alt}{owner}</span></li>",
             kind = r.kind,
             owner = if r.owner.is_empty() || r.mine {
@@ -166,6 +181,7 @@ pub fn render_list(
                 )
             },
             mine = if r.mine { " mine" } else { "" },
+            fav = if r.favorite { " fav" } else { "" },
             sel = if selected == Some(r.id) { " selected" } else { "" },
             id = r.id,
             name = esc(&r.name),
@@ -243,14 +259,19 @@ pub struct BodyCard {
 /// One row of the body list: catalog index, name, depth in the hierarchy (0 the star). Each body shows its
 /// render (`assets/ui/bodies/<id>.png`, tools/render_body_icons.py), as the original's list does; without it,
 /// the flat planet glyph.
-pub fn render_body_list(bodies: &[(usize, String, usize)], selected: Option<usize>) -> String {
+pub fn render_body_list(
+    bodies: &[(usize, String, usize)],
+    selected: Option<usize>,
+    favorite: &dyn Fn(&str) -> bool,
+) -> String {
     let mut html = String::from("<li class=\"ts-section\">Celestial Bodies</li>");
     for (i, name, depth) in bodies {
         html.push_str(&format!(
-            "<li class=\"ts-body{sel}\" data-ose=\"ts-body\" data-ose-body=\"{i}\" style=\"padding-left:{pad}px\">\
+            "<li class=\"ts-body{sel}{fav}\" data-ose=\"ts-body\" data-ose-body=\"{i}\" style=\"padding-left:{pad}px\">\
              <span class=\"name\"><img class=\"bi\" src=\"assets/ui/bodies/{name}.png\" alt=\"\" \
              onerror=\"this.parentNode.classList.add('noicon');this.remove()\" />{name}</span></li>",
             sel = if selected == Some(*i) { " selected" } else { "" },
+            fav = if favorite(name) { " fav" } else { "" },
             pad = 10 + 14 * depth,
             name = esc(name),
         ));
@@ -503,6 +524,7 @@ mod tests {
 
     fn row(id: u64, name: &str, mine: bool, sit: &'static str) -> Row {
         Row {
+            favorite: false,
             id,
             name: name.into(),
             mine,

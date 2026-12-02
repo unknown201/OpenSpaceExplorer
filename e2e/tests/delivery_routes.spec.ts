@@ -52,6 +52,17 @@ test("the Routes tab marks depots and records proving flights", async ({ page, b
   await search.fill("vessel");
   await expect(page.locator(`li[data-ose="ts-vessel"][data-ose-id="${station}"]`)).toHaveCount(1);
   await search.fill("");
+  // a middle click keeps a vessel or a body in Favorites
+  await page.locator('[data-ose="ts-tab-favorites"]').click();
+  await expect(page.locator('[data-ose="ts-empty-favorites"]')).toContainText("Press MMB to favorite");
+  await page.locator('[data-ose="ts-tab-all"]').click();
+  await page.locator(`li[data-ose="ts-vessel"][data-ose-id="${station}"]`).click({ button: "middle" });
+  await page.locator('li[data-ose="ts-body"]').filter({ hasText: /^Mun$/ }).click({ button: "middle" });
+  await page.locator('[data-ose="ts-tab-favorites"]').click();
+  await expect(page.locator('li[data-ose="ts-vessel"]')).toHaveCount(1);
+  await expect(page.locator(`li[data-ose="ts-vessel"][data-ose-id="${station}"]`)).toHaveClass(/fav/);
+  await expect(page.locator('li[data-ose="ts-body"]')).toHaveText(["Mun"]);
+  await page.locator('[data-ose="ts-tab-all"]').click();
   await page.locator(`li[data-ose="ts-vessel"][data-ose-id="${station}"]`).click();
   // in orbit, away from any depot, it cannot start a route
   await page.locator(`[data-ose-rec-start="${station}"]`).click();
