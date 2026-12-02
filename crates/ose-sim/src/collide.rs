@@ -85,10 +85,11 @@ pub fn model_hull(id: &str, turn: ose_data::craft::Quat) -> Option<ModelHull> {
 /// part's box without one), which decide whether they touch, how deep, along which normal and where.
 const BOUND_MARGIN_M: f64 = 0.05;
 
-/// Bounce of a part-to-part contact (our own figure).
-pub const RESTITUTION: f64 = 0.2;
-/// Sliding friction of a part-to-part contact (our own figure).
-pub const FRICTION: f64 = 0.5;
+/// Bounce of a part-to-part contact: KSP2's part colliders carry no `PhysicMaterial`, so two parts meet as
+/// Unity's default material does, bounciness 0 (strike `materials.csv`, 2026-12-02).
+pub const RESTITUTION: f64 = 0.0;
+/// Sliding friction of a part-to-part contact: Unity's default material on both, 0.6.
+pub const FRICTION: f64 = crate::contact::DEFAULT_FRICTION;
 
 /// Whether a part struck by another at `speed`, m/s, breaks (`PartBehavior`): faster than its crash tolerance,
 /// and with the speed times the mass of the part that struck it, t, over that tolerance too
@@ -1341,9 +1342,13 @@ mod tests {
             }
         }
         assert!(touched, "they met");
-        // the blow turns them apart across the orbit (an off-centre blow also sets them turning, so they
-        // may lean on each other afterwards, but never pass through)
-        assert!(sep > 0.0, "moving apart at {sep} m/s");
+        // KSP2's parts carry no bounce (bounciness 0), so the blow takes the closing speed out at the
+        // contact; being off centre it also sets them turning, so their centres may still drift together
+        // a little while they lean on each other, but never pass through
+        assert!(
+            sep > -0.5,
+            "still closing at {sep} m/s after the blow (came at -2)"
+        );
         assert!(sep < 2.0, "and slower than they came: {sep}");
         // each K1 is about 3.8 m across its boosters: their models meet a little nearer than the old spheres did
         assert!(

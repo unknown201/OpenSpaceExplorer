@@ -155,6 +155,16 @@ pub fn solid_radius(
     }
     body.radius_m + terrain.map(|t| t.height_m(lat, lon)).unwrap_or(0.0)
 }
+/// A part's contact friction on the ground at `r` (`contact::part_on`): the site's surface material where it
+/// is known (the runway's concrete, the lawn's grass), Unity's default elsewhere.
+pub fn ground_friction(body: &Body, r: DVec3, ut: f64) -> f64 {
+    let (lat, lon) = flight::lat_lon(body, r, ut);
+    crate::contact::part_on(
+        body.site
+            .as_ref()
+            .and_then(|s| s.friction(body.radius_m, crate::campus::direction(lat, lon))),
+    )
+}
 fn normal(
     body: &Body,
     terrain: Option<&ose_data::terrain::TerrainMap>,
@@ -942,11 +952,15 @@ impl Structure {
         // gain a spurious torque merely because one corner was visited first.
         let mut normals = Vec::new();
         let mut targets = Vec::new();
+        let mut frictions = Vec::new();
         for &(i, r, travel) in &contacts {
             let at = p.r + world(frame, r);
             let n = if on_deck(at, ut + hit * dt) {
+                // another craft's hull: part on part, both Unity's default material
+                frictions.push(crate::collide::FRICTION);
                 local(frame, at.normalized())
             } else {
+                frictions.push(ground_friction(body, at, ut + hit * dt));
                 local(frame, normal(body, terrain, at, ut + hit * dt))
             };
             normals.push(n);
@@ -1017,7 +1031,7 @@ impl Structure {
                     friction =
                         friction - d * (tangent.length() / inverse_effective_mass(mass, r, d));
                 }
-                let cap = crate::contact::SLIDING_FRICTION * new_n;
+                let cap = frictions[j] * new_n;
                 if friction.length() > cap {
                     friction = friction * (cap / friction.length());
                 }
@@ -1118,7 +1132,7 @@ impl Structure {
                 .collect();
             let normal = flight::ground_normal(body, terrain, p.r, ut + dt);
             let slope = normal.dot(up).clamp(-1.0, 1.0).acos();
-            slope.tan() <= crate::contact::STATIC_FRICTION && over_support(&ground, up)
+            slope.tan() <= ground_friction(body, p.r, ut + dt) && over_support(&ground, up)
         };
         // a level craft on its wheels rests only once it has stopped (`flight::ROLLING_REST_MPS`)
         let along_ground = {
