@@ -769,6 +769,17 @@ pub struct DriveWheel {
     pub steer_invert: bool,
     #[serde(default)]
     pub steer_manual: Option<(f64, f64)>,
+    /// Its motor switched off (`motorEnabled`) or reversed (`motorInverted`); with traction control off
+    /// (`autoTorque`) its drive limit, a fraction (`driveLimiter`; `None`: the limit follows gravity); and its
+    /// brake strength as a share of the brakes' torque (`BrakeTweakable`; `None`: all of it).
+    #[serde(default)]
+    pub motor_off: bool,
+    #[serde(default)]
+    pub motor_invert: bool,
+    #[serde(default)]
+    pub drive_limit: Option<f64>,
+    #[serde(default)]
+    pub brake_share: Option<f64>,
     /// Where it stands from the centre of mass, m (forward along the drive direction, right of it).
     #[serde(default)]
     pub at_m: [f64; 2],
