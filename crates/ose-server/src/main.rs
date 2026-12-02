@@ -2010,6 +2010,13 @@ fn ksc_site() -> ose_sim::campus::Site {
                     // the launch pads' decks slope down to the campus ground round them
                     apron_m: if i < KSC_PADS { KSC_PAD_APRON_M } else { 0.0 },
                     apron_y: if i < KSC_PADS { KSC_GROUND_Y } else { y },
+                    // KSP2's materials (strike taxi `materials.csv`): the runways are `concrete`, the campus
+                    // ground `grass`; the pads' decks were not captured and keep the default
+                    friction: match i {
+                        4 | 5 => Some(0.85),
+                        6 | 7 => Some(0.65),
+                        _ => None,
+                    },
                     ..ose_sim::campus::Area::flat(min_x, max_x, min_z, max_z, y)
                 },
             )
