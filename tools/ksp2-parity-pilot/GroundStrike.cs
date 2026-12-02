@@ -39,6 +39,8 @@ namespace OpenSpaceExplorer.Validation
     //           settle 5 s brakes on; drive full wheel throttle 15 s; coast 3 s; brake 8 s; turn half throttle,
     //           full right steering 10 s; release 3 s; stop brakes on 5 s (the rover schedule of T16, run 8).
     //   stack   the drop stack (craft-drop-stack.json: pod, tanks, Swivel) set down upright on Runway_1 at 4 m/s.
+    //   gear    the truck with one of every gear, leg and rover wheel part on its roof (craft-gear.json,
+    //           make_gear_craft.py): settle 5 s brakes on, then every part's rigidbody (bodies.csv).
     // Only inputs and action groups are used; physics is never modified.
     public static class GroundStrike
     {
@@ -59,12 +61,42 @@ namespace OpenSpaceExplorer.Validation
         // Where the craft stands on its wheels (taxi-geometry.csv), in the root part's frame: every part's
         // rigidbody mass and centre of mass, the craft's centre of mass, and each wheel's ground contact point,
         // collider centre and how far its suspension is out.
+        // Every part's rigidbody as PhysX has it (bodies.csv), in the root part's frame: mass, centre of mass, the
+        // inertia tensor after RigidbodyBehavior's tensor scaling and before it (_unscaledInertiaTensor), the tensor's
+        // rotation and the body's rotation. Physicsless parts name the body they share.
+        static void Bodies(VesselComponent v, Transform root, string dir)
+        {
+            var unscaled = typeof(RigidbodyBehavior).GetField("_unscaledInertiaTensor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            using (var w = new StreamWriter(Path.Combine(dir, "out", "bodies.csv"), false))
+            {
+                w.WriteLine("index,part,physics_mode,body_of,mass,comx,comy,comz,ix,iy,iz,irx,iry,irz,irw,ux,uy,uz,rx,ry,rz,rw");
+                var first = new Dictionary<Rigidbody, int>();
+                foreach (var (i, part, frame) in Parts(v))
+                {
+                    var pb = frame != null ? frame.GetComponent<PartBehavior>() : null;
+                    var rbb = pb?.Rigidbody;
+                    var body = rbb?.activeRigidBody;
+                    if (body == null) { w.WriteLine(i.ToString(Inv) + "," + part.Name + "," + part.PhysicsMode + ",none"); continue; }
+                    bool shared = first.TryGetValue(body, out var owner);
+                    if (!shared) first[body] = i;
+                    var c = root.InverseTransformPoint(body.worldCenterOfMass);
+                    var I = body.inertiaTensor;
+                    var r = body.inertiaTensorRotation;
+                    var u = unscaled != null ? (Vector3)unscaled.GetValue(rbb) : Vector3.zero;
+                    var q = Quaternion.Inverse(root.rotation) * body.rotation;
+                    w.WriteLine(string.Join(",", new[] { i.ToString(Inv), part.Name, part.PhysicsMode.ToString(), shared ? owner.ToString(Inv) : "",
+                        F(body.mass), F(c.x), F(c.y), F(c.z), F(I.x), F(I.y), F(I.z), F(r.x), F(r.y), F(r.z), F(r.w), F(u.x), F(u.y), F(u.z), F(q.x), F(q.y), F(q.z), F(q.w) }));
+                }
+            }
+        }
+
         static void Geometry(VesselComponent v, string dir)
         {
             if (v == null) return;
             Transform root = null;
             foreach (var (_, _, frame) in Parts(v)) { root = frame; break; }
             if (root == null) return;
+            try { Bodies(v, root, dir); } catch (Exception e) { File.WriteAllText(Path.Combine(dir, "out", "bodies.csv"), "# " + e); }
             using (var w = new StreamWriter(Path.Combine(dir, "out", "taxi-geometry.csv"), false))
             {
                 w.WriteLine("kind,index,name,mass_t,x,y,z");
@@ -101,7 +133,7 @@ namespace OpenSpaceExplorer.Validation
             }
         }
 
-        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : mode == "rover" ? "craft-rover.json" : "craft-jet.json";
+        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : mode == "rover" ? "craft-rover.json" : mode == "gear" ? "craft-gear.json" : "craft-jet.json";
 
         // Contacts of one part with anything that has no rigidbody (terrain, runway, buildings).
         public sealed class ContactLog : MonoBehaviour
@@ -382,6 +414,13 @@ namespace OpenSpaceExplorer.Validation
                 yield return new WaitForSeconds(5f);
                 InputHolder.WheelThrottle = null;
                 InputHolder.WheelSteer = null;
+            }
+            else if (mode == "gear")
+            {
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("settle");
+                yield return new WaitForSeconds(5f);
+                Geometry(G.ViewController.GetActiveSimVessel(), dir);
             }
             else if (mode == "rover")
             {

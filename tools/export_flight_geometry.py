@@ -206,6 +206,11 @@ def main():
         result[p['id']]=extract(ex,p['id'],source);p['flight_geometry']=result[p['id']]
         ex._envs.clear()
         if i%25==0:print(i,p['id'],flush=True)
+    # wheels' bodies don't use every collider the prefab has: KSP2's own measured tensors win (apply_measured_inertia.py)
+    from apply_measured_inertia import MEASURED,apply as apply_measured
+    if MEASURED.exists():
+        apply_measured(result,json.loads(MEASURED.read_text()))
+        for p in parts:p['flight_geometry']=result[p['id']]
     (ROOT/'assets/own/flight-geometry.json').write_text(json.dumps(result,separators=(',',':')),encoding='utf-8')
     catalog.write_text(json.dumps(parts,separators=(',',':')),encoding='utf-8')
     print('Exported',len(result),'parts;',sum(v['inertia_per_t'] is not None for v in result.values()),'collider inertias')

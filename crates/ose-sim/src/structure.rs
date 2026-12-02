@@ -179,6 +179,9 @@ pub struct Structure {
     /// Inertial force with a craft-frame application offset; consumed once by `apply`.
     pub(crate) surface_loads: Vec<PartForce>,
     pub suspension_compression_m: Vec<f64>,
+    /// What each wheel's hard stop (`resolve_surface`) took last step, kN: a bottomed-out wheel carries it on
+    /// its tyre too.
+    pub(crate) wheel_bottom_kn: Vec<f64>,
     engine_isp: Vec<Option<ose_data::Curve>>,
     engine_throttle_locked: Vec<bool>,
     /// Engines that lag their throttle (Module_Engine `useEngineResponseTime`), with each engine's own
@@ -1073,6 +1076,7 @@ impl Structure {
                 .collect(),
             water_drag: vec![Default::default(); n],
             suspension_compression_m: vec![0.0; n],
+            wheel_bottom_kn: vec![0.0; n],
             engine_isp: (0..n)
                 .map(|i| {
                     def_of(i)
@@ -2866,19 +2870,16 @@ impl Structure {
     }
 
     /// Where a wheel's hub hangs with its suspension let all the way out, vessel frame. KSP2's
-    /// `WheelCollider` sits `center` above its `wheelCol` transform (`wheel_position`) along the part's +Y,
+    /// `WheelCollider` sits `center` from its `wheelCol` transform (`wheel_position`), in the part's axes,
     /// and its wheel hangs up to `suspensionDistance` below that (strike taxi -geo: `colliders.csv` centre,
     /// `taxi-geometry.csv` `wheel_centre` and `wheel_pose`).
     pub fn wheel_hub(&self, i: usize) -> DVec3 {
         let travel = self.gear_defs[i]
             .as_ref()
             .map_or(0.0, |g| g.suspension_m.max(0.0));
-        let centre = crate::flight::wheel_collider_centre(&self.part_ids[i]).unwrap_or(0.0);
+        let [x, y, z] = crate::flight::wheel_collider_centre(&self.part_ids[i]).unwrap_or([0.0; 3]);
         self.wheel_position(i)
-            + crate::rigid::to_vessel(aero::rotate(
-                self.part_rot[i],
-                DVec3::new(0.0, centre - travel, 0.0),
-            ))
+            + crate::rigid::to_vessel(aero::rotate(self.part_rot[i], DVec3::new(x, y - travel, z)))
     }
 
     /// Part `i`'s model hull, when it has one and is not folded out.
@@ -3117,7 +3118,8 @@ impl Structure {
         let level = self.level;
         let place = |r: DVec3| -> [f64; 2] {
             if level {
-                [r.y, r.x]
+                // a level craft's belly is craft +Z, toward the ground, so its craft +X is to its left
+                [r.y, -r.x]
             } else {
                 [r.x * f0 - r.z * f1, -(r.x * f1 + r.z * f0)]
             }
