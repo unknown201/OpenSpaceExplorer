@@ -16,8 +16,7 @@ namespace OpenSpaceExplorer.Validation
     // ("jetfly") never get there: SAS porpoises the hangar planes back into the runway.
     //   spool  on Runway_1, brakes on, engines staged at full throttle, 10 s
     //   place  lifted 3 km straight up (surface teleport), then teleported onto an equatorial orbit whose apoapsis is `Altitude` up, moving `Speed` m/s east over the
-    //          ground. The craft keeps its attitude in the celestial frame, so the spot is turned about Kerbin's axis
-    //          (up to three teleports) until its nose lies along the new velocity: level, heading east, wings level
+    //          ground, then turned level with its nose along the velocity (heading east, wings level), no spin
     //   hold   SAS prograde (surface), full throttle, 4 s
     //   free   SAS off, hands off, 3 s
     //   pitch  pitch +0.5 for 1 s, then hands off 4 s
@@ -57,6 +56,30 @@ namespace OpenSpaceExplorer.Validation
             if (Teleporting == null) { mark("no _isTeleporting field: waiting 5 s"); yield return new WaitForSecondsRealtime(5f); }
             else if (t >= 30) mark("teleport still going after 30 s");
             for (int i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+        }
+
+        static readonly System.Reflection.MethodInfo Sync = typeof(SpaceSimulation).GetMethod("SyncAfterTeleport", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+        // turn the vessel so its control transform's +Y (the nose) lies along the horizontal surface velocity and
+        // its -Z (the top) points up, with no spin
+        static void Align(VesselComponent v)
+        {
+            var frame = G.UniverseModel.inertialReferenceFrame.bodyMotionFrame.localFrame;
+            var qc = frame.ToLocalRotation(v.ControlTransform.Rotation);
+            var tf = v.SimulationObject.transform;
+            var qv = frame.ToLocalRotation(tf.Rotation);
+            var up = -Vector.Reframed(v.gravityForPos, frame).vector.normalized;
+            var sv = Vector.Reframed(v.SurfaceVelocity, frame).vector;
+            var h = (sv - up * Vector3d.Dot(sv, up)).normalized;
+            var want = QuaternionD.LookRotation(-up, h);
+            var turned = want * QuaternionD.Inverse(qc) * qv;
+            var universe = G.UniverseModel;
+            bool paused = universe.IsTimePaused;
+            universe.SetTimePaused(true, false);
+            tf.RotationDriver.UpdateRotation(new Rotation(frame, turned));
+            tf.AngularMotionDriver.UpdateAngularVelocity(MathDP.AsAngularVelocity(tf.motionModel.relativeToMotion, new Vector(tf.coordinateSystem, Vector3d.zero)));
+            Sync.Invoke(null, new object[] { G.ViewController, G.UniverseView.PhysicsSpace, v.mainBody.transform.celestialFrame });
+            universe.SetTimePaused(paused, false);
         }
 
         static IEnumerator Place(VesselComponent vessel, double argPe, double inertialSpeed, Action<string> mark)
@@ -159,18 +182,13 @@ namespace OpenSpaceExplorer.Validation
             mark("lifted: alt " + vessel.AltitudeFromSeaLevel.ToString("F0", Inv) + " situation " + vessel.Situation + " nose " + NoseAngle(vessel).ToString("F2", Inv));
             yield return Place(vessel, 0, speed, mark);
             vessel = G.ViewController.GetActiveSimVessel();
-            double n0 = NoseAngle(vessel);
-            if (Math.Abs(n0) > 1)
-            {
-                yield return Place(vessel, n0, speed, mark);
-                vessel = G.ViewController.GetActiveSimVessel();
-                double n1 = NoseAngle(vessel);
-                if (Math.Abs(n1) > Math.Abs(n0) * 0.5)
-                {
-                    yield return Place(vessel, -n0, speed, mark);
-                    vessel = G.ViewController.GetActiveSimVessel();
-                }
-            }
+            // the teleport keeps whatever attitude the craft had: turn it level, nose along the velocity, as the
+            // teleports themselves set a rotation (time paused, sim transform, then the physics synced to it)
+            Align(vessel);
+            for (int i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+            vessel = G.ViewController.GetActiveSimVessel();
+            mark("aligned: alt " + vessel.AltitudeFromSeaLevel.ToString("F0", Inv) + " srf " + vessel.SrfSpeedMagnitude.ToString("F1", Inv) + " nose " + NoseAngle(vessel).ToString("F2", Inv)
+                + " pitch " + vessel.Pitch_HorizonRelative.ToString("F2", Inv) + " roll " + vessel.Roll_HorizonRelative.ToString("F2", Inv) + " heading " + vessel.Heading.ToString("F1", Inv));
             if (G.ViewController.TryGetActiveVehicle(out var vehicle)) vehicle.SetSpeedDisplayMode(SpeedDisplayMode.Surface);
             vessel.SetAutopilotEnableDisable(true);
             vessel.SetAutopilotMode(AutopilotMode.Prograde);
