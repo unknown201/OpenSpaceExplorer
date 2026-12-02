@@ -203,6 +203,39 @@ namespace OpenSpaceExplorer.Validation
             return best - 5;
         }
 
+        // The physic material of every part collider and of the ground under the craft (materials.csv): what
+        // PhysX combines for part-on-ground and part-on-part contacts (friction and bounce, and how each pair
+        // combines them). A collider with no material uses Unity's default (0.6 / 0.6 / 0, Average).
+        static void DumpMaterials(VesselComponent v, string dir)
+        {
+            using (var w = new StreamWriter(Path.Combine(dir, "out", "materials.csv"), false))
+            {
+                w.WriteLine("index,part,collider,material,dynamic_friction,static_friction,bounciness,friction_combine,bounce_combine");
+                void Row(string index, string part, Collider col)
+                {
+                    var m = col.sharedMaterial;
+                    w.WriteLine(string.Join(",", new[] { index, part, col.name, m == null ? "(default)" : m.name,
+                        m == null ? "" : F(m.dynamicFriction), m == null ? "" : F(m.staticFriction), m == null ? "" : F(m.bounciness),
+                        m == null ? "" : m.frictionCombine.ToString(), m == null ? "" : m.bounceCombine.ToString() }));
+                }
+                foreach (var (i, part, frame) in Parts(v))
+                {
+                    if (frame == null) continue;
+                    foreach (var col in frame.GetComponentsInChildren<Collider>(true))
+                        if (!col.isTrigger) Row(i.ToString(Inv), part.Name, col);
+                }
+                // the ground: whatever a ray straight down from each part meets that is not the craft
+                var seen = new HashSet<Collider>();
+                foreach (var (_, _, frame) in Parts(v))
+                {
+                    if (frame == null) continue;
+                    var up = Up(v, frame.position);
+                    foreach (var h in Physics.RaycastAll(frame.position + up * 2f, -up, 50f))
+                        if (h.rigidbody == null && h.collider != null && seen.Add(h.collider)) Row("ground", h.collider.gameObject.name, h.collider);
+                }
+            }
+        }
+
         static void DumpColliders(VesselComponent v, string dir)
         {
             using (var w = new StreamWriter(Path.Combine(dir, "out", "colliders.csv"), false))
@@ -281,6 +314,7 @@ namespace OpenSpaceExplorer.Validation
             var input = G.ViewController.flightInputHandler;
             yield return new WaitForSeconds(2f);
             DumpColliders(vessel, dir);
+            DumpMaterials(vessel, dir);
             mark("strike " + mode + ": colliders listed");
             string phase = "start";
             bool logging = true;
