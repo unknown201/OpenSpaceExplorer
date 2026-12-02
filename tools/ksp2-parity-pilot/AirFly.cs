@@ -15,7 +15,7 @@ namespace OpenSpaceExplorer.Validation
     // fly the same inputs from KSP2's state and compare how each plane answers its controls. The runway runs
     // ("jetfly") never get there: SAS porpoises the hangar planes back into the runway.
     //   spool  on Runway_1, brakes on, engines staged at full throttle, 10 s
-    //   place  teleported onto an equatorial orbit whose apoapsis is `Altitude` up, moving `Speed` m/s east over the
+    //   place  lifted 3 km straight up (surface teleport), then teleported onto an equatorial orbit whose apoapsis is `Altitude` up, moving `Speed` m/s east over the
     //          ground. The craft keeps its attitude in the celestial frame, so the spot is turned about Kerbin's axis
     //          (up to three teleports) until its nose lies along the new velocity: level, heading east, wings level
     //   hold   SAS prograde (surface), full throttle, 4 s
@@ -46,6 +46,19 @@ namespace OpenSpaceExplorer.Validation
             return Math.Atan2(Vector3d.Dot(nose, up), Vector3d.Dot(nose, h)) * 180 / Math.PI;
         }
 
+        // A teleport runs as a coroutine over several frames (from the ground it first clears the landed state and
+        // loads the body; time is paused meanwhile): wait until SpaceSimulation says it is over, then a few ticks.
+        static readonly System.Reflection.FieldInfo Teleporting = typeof(SpaceSimulation).GetField("_isTeleporting", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        static IEnumerator WaitTeleport(Action<string> mark)
+        {
+            for (int i = 0; i < 5; i++) yield return null;
+            float t = 0;
+            while (Teleporting != null && (bool)Teleporting.GetValue(G.SpaceSimulation) && t < 30) { t += Time.unscaledDeltaTime; yield return null; }
+            if (Teleporting == null) { mark("no _isTeleporting field: waiting 5 s"); yield return new WaitForSecondsRealtime(5f); }
+            else if (t >= 30) mark("teleport still going after 30 s");
+            for (int i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+        }
+
         static IEnumerator Place(VesselComponent vessel, double argPe, double inertialSpeed, Action<string> mark)
         {
             double r = KerbinRadius + Altitude;
@@ -57,7 +70,7 @@ namespace OpenSpaceExplorer.Validation
                 argumentOfPeriapsis = argPe, meanAnomalyAtEpoch = Math.PI, epoch = G.UniverseModel.UniverseTime,
             };
             G.SpaceSimulation.TeleportSimObjectToOrbit(vessel.SimulationObject, state, true);
-            for (int i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+            yield return WaitTeleport(mark);
             var v = G.ViewController.GetActiveSimVessel();
             mark("placed argPe " + argPe.ToString("F2", Inv) + ": alt " + v.AltitudeFromSeaLevel.ToString("F0", Inv) + " terrain " + v.AltitudeFromTerrain.ToString("F0", Inv)
                 + " srf " + v.SrfSpeedMagnitude.ToString("F1", Inv) + " vs " + v.VerticalSrfSpeed.ToString("F1", Inv) + " nose " + NoseAngle(v).ToString("F2", Inv)
@@ -135,6 +148,15 @@ namespace OpenSpaceExplorer.Validation
             double speed = rot + Speed;
             mark("ground speed of rotation here " + vessel.OrbitalSpeed.ToString("F2", Inv) + ", inertial speed at apoapsis " + speed.ToString("F2", Inv));
             Phase("place");
+            // off the runway first: up to the test height where it stands, then onto the orbit from the air
+            SetGroup(KSPActionGroup.Brakes, false);
+            var lift = new SurfaceTeleportState { ReferenceBodyGuid = vessel.mainBody.Name, Altitude = Altitude, Latitude = vessel.Latitude, Longitude = vessel.Longitude, VerticalSpeed = 0 };
+            G.SpaceSimulation.TeleportSimObjectToSurface(vessel.SimulationObject, lift);
+            yield return WaitTeleport(mark);
+            float waited = 0;
+            while ((G.ViewController.GetActiveSimVessel()?.AltitudeFromSeaLevel ?? 0) < Altitude / 2 && waited < 10) { waited += Time.unscaledDeltaTime; yield return null; }
+            vessel = G.ViewController.GetActiveSimVessel();
+            mark("lifted: alt " + vessel.AltitudeFromSeaLevel.ToString("F0", Inv) + " situation " + vessel.Situation + " nose " + NoseAngle(vessel).ToString("F2", Inv));
             yield return Place(vessel, 0, speed, mark);
             vessel = G.ViewController.GetActiveSimVessel();
             double n0 = NoseAngle(vessel);
@@ -149,7 +171,6 @@ namespace OpenSpaceExplorer.Validation
                     vessel = G.ViewController.GetActiveSimVessel();
                 }
             }
-            SetGroup(KSPActionGroup.Brakes, false);
             if (G.ViewController.TryGetActiveVehicle(out var vehicle)) vehicle.SetSpeedDisplayMode(SpeedDisplayMode.Surface);
             vessel.SetAutopilotEnableDisable(true);
             vessel.SetAutopilotMode(AutopilotMode.Prograde);
