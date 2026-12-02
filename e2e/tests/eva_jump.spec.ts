@@ -15,6 +15,28 @@ async function pose(page: Page): Promise<Pose | null> {
   return { state: f.state, heading: Number(f.heading), lean: Number(f.lean) };
 }
 
+/// The drawn Kerbal every frame for `ms`, sampled in the page (a round trip a frame misses short states on a
+/// slow browser).
+function sample(page: Page, ms: number): Promise<Pose[]> {
+  return page
+    .evaluate(ms => new Promise<string[]>(resolve => {
+      const hud = document.querySelector('[data-ose="flight"]')!;
+      const out: string[] = [];
+      const until = performance.now() + ms;
+      const tick = () => {
+        const raw = hud.getAttribute("data-ose-kerbal");
+        if (raw) out.push(raw);
+        if (performance.now() < until) requestAnimationFrame(tick);
+        else resolve(out);
+      };
+      requestAnimationFrame(tick);
+    }), ms)
+    .then(raws => raws.map(raw => {
+      const f = Object.fromEntries(raw.split(";").map(kv => kv.split("=")));
+      return { state: f.state, heading: Number(f.heading), lean: Number(f.lean) };
+    }));
+}
+
 /// Smallest angle between two headings, degrees.
 const apart = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 
@@ -63,25 +85,10 @@ test("a Kerbal jumps upright, keeps its heading and plays the take-off", async (
     expect(before.state).toBe("Idle");
     expect(before.lean).toBeLessThan(2);
 
-    // jump, sampling the drawn Kerbal every frame in the page (a round trip a frame misses short states on a slow
-    // browser) until it has landed and settled
-    const sampling = page.evaluate(() => new Promise<string[]>(resolve => {
-      const hud = document.querySelector('[data-ose="flight"]')!;
-      const out: string[] = [];
-      const until = performance.now() + 2500;
-      const tick = () => {
-        const raw = hud.getAttribute("data-ose-kerbal");
-        if (raw) out.push(raw);
-        if (performance.now() < until) requestAnimationFrame(tick);
-        else resolve(out);
-      };
-      requestAnimationFrame(tick);
-    }));
+    // jump, sampling the drawn Kerbal every frame until it has landed and settled
+    const sampling = sample(page, 2500);
     await page.keyboard.press("Space");
-    const samples: Pose[] = (await sampling).map(raw => {
-      const f = Object.fromEntries(raw.split(";").map(kv => kv.split("=")));
-      return { state: f.state, heading: Number(f.heading), lean: Number(f.lean) };
-    });
+    const samples = await sampling;
     await testInfo.attach("jump-poses", { body: JSON.stringify({ before, samples }, null, 1), contentType: "application/json" });
     const states = [...new Set(samples.map(s => s.state))];
     expect(states).toContain("JumpStart");
@@ -90,6 +97,17 @@ test("a Kerbal jumps upright, keeps its heading and plays the take-off", async (
       expect(s.lean, `upright in the jump (${s.state})`).toBeLessThan(2);
       expect(apart(s.heading, before.heading), `heading in the jump (${s.state})`).toBeLessThan(2);
     }
+
+    // switching the jetpack on (R, the Kerbal's RCS) plays JP_OPEN and comes back to IDLES; KSP2 blocks
+    // input while it switches (2 s)
+    await page.waitForTimeout(1000);
+    const opening = sample(page, 3000);
+    await page.keyboard.press("r");
+    const open = await opening;
+    await testInfo.attach("jetpack-poses", { body: JSON.stringify(open, null, 1), contentType: "application/json" });
+    const openStates = open.map(s => s.state);
+    expect(openStates).toContain("JetpackOpen");
+    expect(openStates[openStates.length - 1]).toBe("Idle");
     expect(errors).toEqual([]);
   } finally {
     // later tests join the first campaign in the list: leave none behind (also when skipped)
