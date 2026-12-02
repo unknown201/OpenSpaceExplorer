@@ -160,6 +160,7 @@ fn part_control(v: &Value) -> Option<ose_data::flight_geometry::PartControl> {
     }
     let mut c = ose_data::flight_geometry::PartControl::default();
     let mut any = part_wheel_steering(v, &mut c);
+    any |= part_wheel_motor(v, &mut c);
     let Some(d) = find(v) else {
         return any.then_some(c);
     };
@@ -233,6 +234,63 @@ fn part_wheel_steering(v: &Value, c: &mut ose_data::flight_geometry::PartControl
         }
     }
     any
+}
+
+/// The data object of module `name` anywhere in a part's JSON.
+fn module_data<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(m) => {
+            if m.get("Name").and_then(|n| n.as_str()) == Some(name) {
+                return m.get("DataObject");
+            }
+            m.values().find_map(|x| module_data(x, name))
+        }
+        Value::Array(a) => a.iter().find_map(|x| module_data(x, name)),
+        _ => None,
+    }
+}
+
+/// A wheel's motor and brakes as built (`Data_WheelMotor`, `Data_WheelBrakes`), into `c`; true when they
+/// differ from the defaults.
+fn part_wheel_motor(v: &Value, c: &mut ose_data::flight_geometry::PartControl) -> bool {
+    let d = ose_data::flight_geometry::PartControl::default();
+    if let Some(m) = module_data(v, "Data_WheelMotor") {
+        let stored = |k: &str| m[k].get("storedValue").cloned().unwrap_or(Value::Null);
+        if let Some(on) = stored("motorEnabled").as_bool() {
+            c.wheel_motor = on;
+        }
+        if let Some(on) = stored("motorInverted").as_bool() {
+            c.wheel_motor_invert = on;
+        }
+        if let Some(on) = stored("autoTorque").as_bool() {
+            c.wheel_auto_torque = on;
+        }
+        if let Some(l) = stored("driveLimiter").as_f64().filter(|l| l.is_finite()) {
+            c.wheel_drive_limiter = (l / 100.0).clamp(0.0, 1.0);
+        }
+        if let Some(t) = stored("tractionControlScale")
+            .as_f64()
+            .filter(|t| t.is_finite())
+        {
+            c.wheel_traction = Some(t.clamp(0.0, 5.0));
+        }
+    }
+    if let Some(b) = module_data(v, "Data_WheelBrakes") {
+        if let Some(t) = b["BrakeTweakable"]
+            .get("storedValue")
+            .and_then(|t| t.as_f64())
+            .filter(|t| t.is_finite())
+        {
+            c.wheel_brake = (t / 100.0).clamp(0.0, 2.0);
+        }
+    }
+    // a stock traction control of 1 is every wheel's own, so it alone is no change
+    c.wheel_motor != d.wheel_motor
+        || c.wheel_motor_invert != d.wheel_motor_invert
+        || c.wheel_auto_torque != d.wheel_auto_torque
+        || (!c.wheel_auto_torque && c.wheel_drive_limiter != d.wheel_drive_limiter)
+        || c.wheel_traction.is_some_and(|t| t != 1.0)
+        || c.wheel_brake != d.wheel_brake
 }
 
 /// Turn the authority limits `part_control` left in degrees into fractions of each part's range
@@ -518,6 +576,43 @@ pub fn apply_stock_flight_geometry(craft: &mut Craft, source: &[u8]) -> anyhow::
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn wheel_motor_and_brake_settings_come_from_the_craft_file() {
+        let wheel = |motor: Value, brakes: Value| {
+            json!({"PartModulesState": [
+                {"Name": "PartComponentModule_WheelMotor", "ModuleData": [
+                    {"Name": "Data_WheelMotor", "DataObject": motor}]},
+                {"Name": "PartComponentModule_WheelBrakes", "ModuleData": [
+                    {"Name": "Data_WheelBrakes", "DataObject": brakes}]},
+            ]})
+        };
+        let stock = wheel(
+            json!({"motorEnabled": {"storedValue": true}, "motorInverted": {"storedValue": false},
+                   "driveLimiter": {"storedValue": 100.0}, "tractionControlScale": {"storedValue": 1.0},
+                   "autoTorque": {"storedValue": true}}),
+            json!({"BrakeTweakable": {"storedValue": 100.0}}),
+        );
+        assert_eq!(
+            part_control(&stock),
+            None,
+            "the stock rover's settings change nothing"
+        );
+        let tuned = wheel(
+            json!({"motorEnabled": {"storedValue": true}, "motorInverted": {"storedValue": true},
+                   "driveLimiter": {"storedValue": 40.0}, "tractionControlScale": {"storedValue": 2.5},
+                   "autoTorque": {"storedValue": false}}),
+            json!({"BrakeTweakable": {"storedValue": 150.0}}),
+        );
+        let c = part_control(&tuned).expect("tuned wheel");
+        assert!(c.wheel_motor && c.wheel_motor_invert && !c.wheel_auto_torque);
+        assert_eq!(c.wheel_drive_limiter, 0.4);
+        assert_eq!(c.wheel_traction, Some(2.5));
+        assert_eq!(c.wheel_brake, 1.5);
+        assert!(c.valid());
+        let off = wheel(json!({"motorEnabled": {"storedValue": false}}), json!({}));
+        assert!(!part_control(&off).expect("motor off").wheel_motor);
+    }
 
     #[test]
     fn stock_measurements_require_the_original_assembly_bytes() {

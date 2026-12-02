@@ -405,8 +405,23 @@ impl crate::flight::DriveWheel {
         let mut drive_torque = 0.0;
         if let Some(curve) = &self.torque_knm {
             let slip = (st.spin_rad_s * radius - vy) * h;
-            let input =
-                (ground.throttle * (1.0 - (slip * d.traction_control).abs())).clamp(-1.0, 1.0);
+            // Module_WheelMotor.OnModuleFixedUpdate: reversed or off as set, less the slip under traction
+            // control, times the drive limit, which with traction control on is gravity's share of a g
+            // (a rover on the Mun drives at 83%)
+            let sign = match (self.motor_off, self.motor_invert) {
+                (true, _) => 0.0,
+                (false, false) => 1.0,
+                (false, true) => -1.0,
+            };
+            let mut input = (ground.throttle * sign).clamp(-1.0, 1.0);
+            let limiter = match self.drive_limit {
+                Some(limit) => limit,
+                None => {
+                    input *= 1.0 - (slip * d.traction_control).abs();
+                    1.0 + (ground.gee - 1.0) * (d.traction_control / 5.0).clamp(0.0, 1.0)
+                }
+            };
+            let input = (input * limiter).clamp(-1.0, 1.0);
             st.drive = move_towards(st.drive, input, d.drive_response.max(0.0) * h);
             let max = round_cents(curve.evaluate((st.spin_rad_s * radius).abs()).max(0.0));
             drive_torque = st.drive * max;
@@ -416,6 +431,7 @@ impl crate::flight::DriveWheel {
         if self.brake_knm > 0.0 {
             let input = if ground.brakes {
                 (1.0 + (ground.gee - 1.0) * st.spin_rad_s.abs().clamp(0.0, 1.0)).min(1.0)
+                    * self.brake_share.unwrap_or(1.0)
             } else {
                 0.0
             };
@@ -704,5 +720,60 @@ mod tests {
         assert!((f.force(10.0, 1.0) - 2.6).abs() < 1e-12);
         assert!((f.adherent_slip - 0.6).abs() < 1e-12);
         assert_eq!(f.adherent(MAX_ADHERENT_SPEED), 0.0);
+    }
+
+    /// One step from rest with the motor's slew so fast that the drive reaches its input at once.
+    fn first_drive(wheel: &mut crate::flight::DriveWheel, gee: f64, brakes: bool) -> (f64, f64) {
+        let ground = TyreGround {
+            throttle: 1.0,
+            steer: 0.0,
+            brakes,
+            g: 9.81 * gee,
+            gee,
+            slope_acc: [0.0, 0.0],
+        };
+        wheel.state = Default::default();
+        wheel.tyre_step(&ground, [0.0, 0.0], 0.5, 0.02);
+        (wheel.state.drive, wheel.state.brake)
+    }
+
+    #[test]
+    fn wheel_motor_follows_its_settings_and_gravity_as_in_ksp2() {
+        let mut wheel = crate::flight::DriveWheel {
+            radius_m: 0.3,
+            torque_knm: Some(ose_data::Curve {
+                keys: vec![ose_data::CurveKey {
+                    t: 0.0,
+                    v: 1.0,
+                    ..Default::default()
+                }],
+            }),
+            brake_knm: 1.0,
+            dynamics: WheelDynamics {
+                drive_response: 1e9,
+                brake_response: 1e9,
+                traction_control: 1.0,
+                mass_t: 0.05,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // traction control on: full drive on Kerbin, lerp(1, 0.166 g, 1/5) = 83% on the Mun
+        assert!((first_drive(&mut wheel, 1.0, false).0 - 1.0).abs() < 1e-9);
+        let mun = first_drive(&mut wheel, 0.166, false).0;
+        assert!((mun - 0.8332).abs() < 1e-9, "{mun}");
+        // stronger traction control, gravity's share only
+        wheel.dynamics.traction_control = 5.0;
+        assert!((first_drive(&mut wheel, 0.166, false).0 - 0.166).abs() < 1e-9);
+        // traction control off: the limiter as set, whatever the gravity
+        wheel.drive_limit = Some(0.4);
+        assert!((first_drive(&mut wheel, 0.166, false).0 - 0.4).abs() < 1e-9);
+        wheel.motor_invert = true;
+        assert!((first_drive(&mut wheel, 1.0, false).0 + 0.4).abs() < 1e-9);
+        wheel.motor_off = true;
+        assert_eq!(first_drive(&mut wheel, 1.0, false).0, 0.0);
+        // brakes at half strength
+        wheel.brake_share = Some(0.5);
+        assert!((first_drive(&mut wheel, 1.0, true).1 - 0.5).abs() < 1e-9);
     }
 }
