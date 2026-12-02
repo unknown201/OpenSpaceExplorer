@@ -1,9 +1,21 @@
 //! Surface contact primitives for the flight proxy. These do not replace per-part collision geometry.
 use ose_math::DVec3;
 
-/// Provisional dry-ground friction; material-specific KSP2 coefficients are not imported yet.
-pub const STATIC_FRICTION: f64 = 0.8;
-pub const SLIDING_FRICTION: f64 = 0.6;
+/// Friction of a part on the ground where the ground's material is not known: KSP2's part colliders and its
+/// terrain both carry no `PhysicMaterial`, so PhysX takes Unity's default for each, 0.6 static and sliding,
+/// no bounce (strike taxi and rover `materials.csv`, 2026-12-02).
+pub const STATIC_FRICTION: f64 = DEFAULT_FRICTION;
+pub const SLIDING_FRICTION: f64 = DEFAULT_FRICTION;
+
+/// Unity's default `PhysicMaterial`: dynamic and static friction 0.6, bounciness 0, combined by average.
+pub const DEFAULT_FRICTION: f64 = 0.6;
+
+/// A part's contact friction on a surface of friction `ground`: PhysX averages the two materials
+/// (`PhysicMaterialCombine.Average`, as every KSP2 material captured is set), the part being Unity's
+/// default. KSP2's runway (`concrete`, 0.85) gives 0.725, its campus lawn (`grass`, 0.65) 0.625.
+pub fn part_on(ground: Option<f64>) -> f64 {
+    (DEFAULT_FRICTION + ground.unwrap_or(DEFAULT_FRICTION)) * 0.5
+}
 
 /// Inelastic normal response with Coulomb friction, in the surface's moving frame.
 /// Returns velocity and incoming normal speed; the caller applies its collision-damage rule separately.
