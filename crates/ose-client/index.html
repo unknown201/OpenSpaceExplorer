@@ -1114,6 +1114,7 @@
     #ts-info dl { display: grid; grid-template-columns: auto 1fr; gap: calc(2 * var(--u)) calc(12 * var(--u)); margin: 0 0 calc(8 * var(--u)); }
     #ts-info dt { color: #9fb0cc; } #ts-info dd { margin: 0; text-align: right; }
     #ts-info .ts-actions { display: flex; gap: calc(6 * var(--u)); }
+    .ts-search { width: 100%; box-sizing: border-box; margin: calc(6 * var(--u)) 0 0; padding: calc(5 * var(--u)) calc(8 * var(--u)); font-size: calc(13 * var(--u)); border: 1px solid #6a718f; border-radius: calc(3 * var(--u)); background: #ffffff; color: #0a0a0a; }
     .ts-filters { display: flex; gap: calc(4 * var(--u)); margin: calc(6 * var(--u)) 0; }
     .ts-filters button { flex: 1; margin: 0; padding: calc(4 * var(--u)) calc(2 * var(--u)); font-size: calc(12 * var(--u)); background: #ebf0ff; color: #6a718f; border: 1px solid #6a718f; border-radius: calc(3 * var(--u)); cursor: pointer; }
     .ts-filters button.on { background: #cde6ff; color: #0a0a0a; border-color: #2f8fff; }
@@ -1796,6 +1797,7 @@
   <div id="tracking" data-ose="tracking">
     <div class="ts-head"><span class="flag"><img src="assets/ui/ICO-Tracking-Station-Med.png" alt="" /></span><h2 data-loc="Menu/KSC/TrackingStation">Tracking Station</h2></div>
     <div class="ts-tabs"><button id="ts-tab-all" data-ose="ts-tab-all" class="on">All vessels</button><button id="ts-tab-mine" data-ose="ts-tab-mine">Mine</button><button id="ts-tab-colonies" data-ose="ts-tab-colonies">Colonies</button><button id="ts-tab-routes" data-ose="ts-tab-routes">Routes</button></div>
+    <input id="ts-search" class="ts-search" data-ose="ts-search" type="search" placeholder='Search for "Mun"' autocomplete="off" />
     <div id="ts-filters" class="ts-filters" data-ose="ts-filters"></div>
     <ul id="ts-list" data-ose="ts-list"></ul>
     <div id="ts-info" data-ose="ts-info"></div>

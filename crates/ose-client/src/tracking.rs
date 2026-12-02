@@ -70,6 +70,59 @@ pub const FILTERS: [(&str, &str); 4] = [
     ("flag", "Flags"),
 ];
 
+/// KSP2's object type for a station kind (`MapItemType`), which its search matches too.
+fn type_name(kind: &str) -> &'static str {
+    match kind {
+        "eva" => "Astronaut",
+        "flag" => "Flag",
+        "debris" => "Debris",
+        _ => "Vessel",
+    }
+}
+
+/// The station's search (`MapUI.ObjectEntrySearchPredicate`): the name or the object type contains the query,
+/// ignoring case. An empty query matches everything.
+pub fn matches_search(name: &str, kind: &str, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    q.is_empty() || name.to_lowercase().contains(&q) || kind.to_lowercase().contains(&q)
+}
+
+/// The vessels the search keeps.
+pub fn search_rows(rows: &[Row], query: &str) -> Vec<Row> {
+    rows.iter()
+        .filter(|r| matches_search(&r.name, type_name(r.kind), query))
+        .cloned()
+        .collect()
+}
+
+/// The body tree the search keeps: the bodies that match ("CelestialBody" matches them all) and the bodies
+/// they orbit, as KSP2 opens the parents of each match. `bodies` is (index, name, depth) in tree order.
+pub fn search_bodies(
+    bodies: &[(usize, String, usize)],
+    query: &str,
+) -> Vec<(usize, String, usize)> {
+    let mut keep = vec![false; bodies.len()];
+    for (k, (_, name, depth)) in bodies.iter().enumerate() {
+        if !matches_search(name, "CelestialBody", query) {
+            continue;
+        }
+        keep[k] = true;
+        let mut d = *depth;
+        for j in (0..k).rev() {
+            if bodies[j].2 < d {
+                keep[j] = true;
+                d = bodies[j].2;
+            }
+        }
+    }
+    bodies
+        .iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(b, _)| b.clone())
+        .collect()
+}
+
 /// The filter toggles, lit for kinds shown, with how many of each there are.
 pub fn render_filters(rows: &[Row], hidden: &[&str]) -> String {
     FILTERS
@@ -386,6 +439,31 @@ pub fn render_body_info(b: &BodyCard, index: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_search_matches_names_and_types_and_keeps_the_parents() {
+        assert!(matches_search("Mun Lander", "Vessel", "mun"));
+        assert!(matches_search("Jeb", "Astronaut", "astro"), "by type");
+        assert!(!matches_search("Jeb", "Astronaut", "mun"));
+        assert!(matches_search("anything", "Vessel", "  "));
+        let tree = vec![
+            (0, "Kerbol".to_string(), 0),
+            (1, "Kerbin".to_string(), 1),
+            (2, "Mun".to_string(), 2),
+            (3, "Minmus".to_string(), 2),
+            (4, "Duna".to_string(), 1),
+        ];
+        let names = |q: &str| {
+            search_bodies(&tree, q)
+                .into_iter()
+                .map(|b| b.1)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("mun"), ["Kerbol", "Kerbin", "Mun"]);
+        assert_eq!(names("du"), ["Kerbol", "Duna"]);
+        assert_eq!(names("celestial").len(), 5);
+        assert!(names("zzz").is_empty());
+    }
+
     use super::*;
 
     #[test]

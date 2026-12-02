@@ -4435,6 +4435,12 @@ fn install_menu(app: &Shared) -> Result<(), JsValue> {
         cats.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
         cb.forget();
     }
+    if let Some(search) = doc.get_element_by_id("ts-search") {
+        let a = app.clone();
+        let cb = Closure::<dyn FnMut()>::new(move || a.borrow_mut().render_tracking());
+        search.add_event_listener_with_callback("input", cb.as_ref().unchecked_ref())?;
+        cb.forget();
+    }
     if let Some(search) = doc.get_element_by_id("vab-search") {
         let a = app.clone();
         let cb = Closure::<dyn FnMut()>::new(move || a.borrow().render_vab_picker());
@@ -11521,9 +11527,15 @@ impl App {
         }
         let rows = self.tracking_rows();
         if let Some(el) = self.doc.get_element_by_id("ts-list") {
+            // KSP2's object picker search (`Search for "Mun"`): names or object types
+            let query = input_string(&self.doc, "ts-search").unwrap_or_default();
+            let found = tracking::search_rows(&rows, &query);
             let mut html =
-                tracking::render_list(&rows, self.ts_selected, self.ts_mine_only, &self.ts_hidden);
-            html.push_str(&tracking::render_body_list(&self.body_tree(), self.ts_body));
+                tracking::render_list(&found, self.ts_selected, self.ts_mine_only, &self.ts_hidden);
+            html.push_str(&tracking::render_body_list(
+                &tracking::search_bodies(&self.body_tree(), &query),
+                self.ts_body,
+            ));
             // The list is redrawn twice a second; only touch the page when it changed (keeps hover and scroll).
             let key = format!("{}:{}", html.len(), hud::fnv(&html));
             if el.get_attribute("data-ose-key").as_deref() != Some(key.as_str()) {
