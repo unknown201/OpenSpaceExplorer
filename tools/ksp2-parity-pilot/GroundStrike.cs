@@ -41,6 +41,9 @@ namespace OpenSpaceExplorer.Validation
     //   stack   the drop stack (craft-drop-stack.json: pod, tanks, Swivel) set down upright on Runway_1 at 4 m/s.
     //   gear    the truck with one of every gear, leg and rover wheel part on its roof (craft-gear.json,
     //           make_gear_craft.py): settle 5 s brakes on, then every part's rigidbody (bodies.csv).
+    //   roverline the stock rover (craft-rover.json) driving straight: settle 5 s brakes on; drive half wheel throttle
+    //           10 s; full wheel throttle 5 s; stop brakes on 6 s. Its speed and wheel loads without steering,
+    //           to tell its turn's drive and its turn's grip apart.
     // Only inputs and action groups are used; physics is never modified.
     public static class GroundStrike
     {
@@ -155,7 +158,7 @@ namespace OpenSpaceExplorer.Validation
             }
         }
 
-        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : mode == "rover" ? "craft-rover.json" : mode == "gear" ? "craft-gear.json" : "craft-jet.json";
+        public static string Craft(string mode) => mode == "stack" ? "craft-drop-stack.json" : mode == "truck" ? "craft-truck.json" : (mode == "rover" || mode == "roverline") ? "craft-rover.json" : mode == "gear" ? "craft-gear.json" : "craft-jet.json";
 
         // Contacts of one part with anything that has no rigidbody (terrain, runway, buildings).
         public sealed class ContactLog : MonoBehaviour
@@ -353,7 +356,7 @@ namespace OpenSpaceExplorer.Validation
                 {
                     w.WriteLine("t,phase,parts,srf_speed,vspeed,over_ground_m,pitch_deg,roll_deg,heading_deg,in_pitch,situation");
                     StreamWriter ww = null;
-                    if (mode == "taxi" || mode == "truck" || mode == "rover")
+                    if (mode == "taxi" || mode == "truck" || mode == "rover" || mode == "roverline")
                     {
                         ww = new StreamWriter(Path.Combine(dir, "out", "taxi-wheels.csv"), false);
                         ww.WriteLine("t,phase,index,wheel,grounded,load_n,forward_slip,sideways_slip,rpm,motor_torque,brake_torque,steer_deg,travel_m,suspension_m,radius_m,throttle,wheel_steer,brakes,thrust_kn,ec_units,drive_input,max_drive_torque,res_fraction,motor_state,spring,damper,target_position,sprung_mass,sprung_mass_gravity,susp_compression,auto_boost,spring_tweak,module_spring,boost");
@@ -491,6 +494,27 @@ namespace OpenSpaceExplorer.Validation
                 InputHolder.WheelSteer = 1f;
                 Phase("drive");
                 yield return new WaitForSeconds(10f);
+                InputHolder.WheelThrottle = null;
+                InputHolder.WheelSteer = null;
+                FlightCtrlStateInputOverride.InputWheelSteeringOverride = 0f;
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("stop");
+                yield return new WaitForSeconds(6f);
+            }
+            else if (mode == "roverline")
+            {
+                SetGroup(KSPActionGroup.Brakes, true);
+                Phase("settle");
+                yield return new WaitForSeconds(5f);
+                Geometry(G.ViewController.GetActiveSimVessel(), dir);
+                SetGroup(KSPActionGroup.Brakes, false);
+                InputHolder.WheelThrottle = 0.5f;
+                InputHolder.WheelSteer = 0f;
+                Phase("drive");
+                yield return new WaitForSeconds(10f);
+                InputHolder.WheelThrottle = 1f;
+                Phase("full");
+                yield return new WaitForSeconds(5f);
                 InputHolder.WheelThrottle = null;
                 InputHolder.WheelSteer = null;
                 FlightCtrlStateInputOverride.InputWheelSteeringOverride = 0f;
