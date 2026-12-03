@@ -226,7 +226,7 @@ namespace OpenSpaceExplorer.Validation
             Mark("vab " + State);
             yield return Shot("03-vab");
             if (scenario == "procparts") yield return ProcPartsScenario.Run(dir, Mark, Shot);
-            if (scenario == "jet" || scenario.StartsWith("jetfly") || (scenario.StartsWith("strike ") && scenario != "strike stack" && scenario != "strike rover"))
+            if (scenario == "jet" || scenario.StartsWith("jetfly") || (scenario.StartsWith("strike ") && scenario != "strike stack" && scenario != "strike rover" && scenario != "strike roverline"))
             {
                 // a plane: the hangar orientation and the runway, as the stock assembly's own launch site
                 G.OAB.Current.eventsUI.OnSetOABOrientationMode?.Invoke(OABOrientation.AIRPLANE);
@@ -234,7 +234,7 @@ namespace OpenSpaceExplorer.Validation
                 yield return new WaitForSeconds(2f);
             }
             // T15 rerun: the pad's flame trench tipped run 16's lander, so this one rolls out on the flat runway
-            if (scenario == "strike stack" || scenario == "strike rover") { G.OAB.SetLaunchSite(KSP.Game.OABProvider.LaunchLocation.Runway_1); Mark("launch site Runway_1"); }
+            if (scenario == "strike stack" || scenario == "strike rover" || scenario == "strike roverline") { G.OAB.SetLaunchSite(KSP.Game.OABProvider.LaunchLocation.Runway_1); Mark("launch site Runway_1"); }
             if (scenario == "legsrunway") { G.OAB.SetLaunchSite(KSP.Game.OABProvider.LaunchLocation.Runway_1); Mark("launch site Runway_1"); }
             G.OAB.Current.eventsUI.OnLaunch?.Invoke();
             yield return WaitState(GameState.FlightView, 600);
