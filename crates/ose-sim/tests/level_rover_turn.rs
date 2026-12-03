@@ -88,12 +88,14 @@ fn a_level_rover_turns_as_tightly_as_ksp2s_with_its_inner_wheels_steering_most()
         }
     }
     // KSP2 turns 0.61 to 0.67 rad/s per m/s from 3 s to 9 s; with the wheels' left and right mirrored this
-    // rover turned 0.38 to 0.51, its outer wheels steering at the inner angle and scrubbing. Fixed, it turned
-    // 0.48 to 0.62 on stiff springs; leaning out on KSP2's softer automatic spring, 0.41 to 0.53 (a gap left
-    // in the tyre forces, as the truck's 8% slow drive)
+    // rover turned 0.38 to 0.51, its outer wheels steering at the inner angle and scrubbing. Its yaw rate now
+    // follows KSP2's (1.23 rad/s 8 s in, KSP2 1.19) and its steering angles match (40°/28° ahead, 9°/6° in
+    // the middle, -40°/-28° behind), but it carries more speed through the turn (2.2 m/s 8 s in, KSP2 1.84,
+    // where driving straight both make 6.5 m/s in 10 s, strike roverline): 0.49 to 0.56, a gap left in
+    // how its tyres scrub
     for (k, r) in ratios.iter().enumerate() {
         assert!(
-            *r > 0.4 && *r < 0.8,
+            *r > 0.45 && *r < 0.8,
             "{r:.2} rad/s per m/s at {} s ({ratios:?})",
             k + 3
         );

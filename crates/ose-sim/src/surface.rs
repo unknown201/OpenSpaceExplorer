@@ -206,16 +206,14 @@ pub const LEG_FRICTION_ADHERENT_MPS: f64 = 0.1;
 pub struct WheelSpring {
     /// The weight it is sized for, t-weight (`sprungMassGravity`), eased toward its share a tonne a step.
     pub sprung: f64,
-    /// `autoBoost`, `springTweakable` once set, and the spring, kN/m, and damper, kN·s/m, in its collider.
+    /// `autoBoost`, `springTweakable` once the automatic spring has set it, and the spring, kN/m, and damper,
+    /// kN·s/m, in its collider.
     pub auto_boost: f64,
+    pub tweak: Option<f64>,
     pub spring: f64,
     pub collider_spring: f64,
     pub collider_damper: f64,
 }
-
-/// `springTweakable` and `damperTweakable` as KSP2 saves them on a craft's wheels (0.50 ± 0.004).
-const SPRING_TWEAK: f64 = 0.5;
-const DAMPER_TWEAK: f64 = 0.5;
 
 /// `Module_WheelSuspension.BoostCurve`.
 fn boost_curve(b: f64, power: f64) -> f64 {
@@ -242,10 +240,15 @@ impl WheelSpring {
     /// ground, `SuspensionSpringUpdate` stiffens it with its `compression` (share of `travel`), and the
     /// wheel collider takes the new spring and damper only once they move by more than 3 and 1.05.
     /// Returns the collider's spring, kN/m, and damper, kN·s/m (strike legs-runway run 3,
-    /// `legs-wheels.csv`: spring force = spring × depth, 21 kN/m × 0.441 m = 9.26 kN).
+    /// `legs-wheels.csv`: spring force = spring × depth, 21 kN/m × 0.441 m = 9.26 kN). `manual`: the spring and
+    /// damper tweakables of a wheel saved with `autoSpringDamper` off; on, the spring sets its own from the
+    /// first spring it carries (`travel`, m, over it).
+    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         s: &ose_data::SuspensionSpring,
+        manual: Option<(f64, f64)>,
+        travel: f64,
         compression: f64,
         vessel_t: f64,
         gee: f64,
@@ -259,7 +262,8 @@ impl WheelSpring {
         let weight = round_even(vessel_t * gee * 10.0) / 10.0;
         let share = round_even(100.0 / grounded.max(1) as f64) / 100.0;
         let target = (weight * share).max(0.5);
-        self.sprung = if (self.sprung - target).abs() > 1.0 {
+        let easing = (self.sprung - target).abs() > 1.0;
+        self.sprung = if easing {
             if self.sprung < target {
                 (self.sprung + 1.0).min(target)
             } else {
@@ -274,7 +278,10 @@ impl WheelSpring {
             self.sprung
         };
         let c = compression.clamp(0.0, 1.0);
-        let clamp_max = 2000.0 + 8000.0 * inverse_lerp(50.0, 200.0, vessel_t);
+        // (lerp(2000, 10000) by the part's own `sprungMass`, which KSP2 leaves at 0 on a distributed-mass wheel)
+        let clamp_max = 2000.0;
+        // the load it carries, t-weight: its sprung weight times its compression (`useDistributedMass`)
+        let load = sized_for * c;
         if !s.auto_boost {
             self.auto_boost = 0.0;
         } else if c > 0.8 {
@@ -283,16 +290,39 @@ impl WheelSpring {
             self.auto_boost = (self.auto_boost - 0.2 * dt).max(0.0);
         }
         let boost = 1.0 + (c * boost_curve(gee, 1.0)).clamp(-1.0, 0.5);
-        // The spring and damper tweakables a craft is saved with: the strike truck flies 0.502 / 0.504 and the
-        // gear craft 0.496 / 0.496, and neither moves in flight (strike truck "-springs" taxi-wheels.csv). The
-        // damper carries no load fudge there either (its `sprungMass` stays 0), so
-        // damper = sqrt(spring × damperRatio) × damperTweakable: 64 kN/m on the truck -> 6 kN·s/m.
-        let mut spring = (SPRING_TWEAK
+        // The tweakables: as saved with `autoSpringDamper` off (the stock Crater Crusher 0.502 / 0.504, kept all
+        // through strike truck "-springs"); on, `springTweakable` = lerp(1, 3) by how much of twice its
+        // `maximumLoad` the spring holds over its travel, set once it carries one and again while its sprung
+        // weight eases or its load passes `maximumLoad` (the Inquisitive Rover, 1.05 all through strike
+        // roverline), and `damperTweakable` by the gravity: 1 at 1 g. The damper takes a fudge on loads over 10
+        // t-weight (Module_WheelSuspension.SuspensionSpringUpdate).
+        let (spring_tweak, damper_tweak) = match manual {
+            Some(tweaks) => tweaks,
+            None => {
+                let restiffen = easing || (s.maximum_load > 0.0 && load > s.maximum_load);
+                if self.spring > 0.0 && (self.tweak.is_none() || restiffen) {
+                    let held = travel * self.spring / 9.80665;
+                    let t = inverse_lerp(0.0, s.maximum_load * 2.0, held);
+                    self.tweak = Some(round_even((1.0 + 2.0 * t) * 100.0) / 100.0);
+                }
+                let damper = if gee < 1.0 {
+                    1.1
+                } else {
+                    round_even((1.0 + inverse_lerp(1.0, 1.6, gee)) * 100.0) / 100.0
+                };
+                (self.tweak.unwrap_or(1.0), damper)
+            }
+        };
+        let mut spring = (spring_tweak
             * s.spring_ratio
             * sized_for
             * boost_curve(boost, s.boost_ratio + self.auto_boost))
         .clamp(0.01, clamp_max);
-        let mut damper = (spring * s.damper_ratio).clamp(0.01, clamp_max).sqrt() * DAMPER_TWEAK;
+        let fudge = 1.0 + 14.0 * inverse_lerp(10.0, 100.0, load);
+        let mut damper = (spring * s.damper_ratio * fudge)
+            .clamp(0.01, clamp_max)
+            .sqrt()
+            * damper_tweak;
         // adjustForHighGee (every stock wheel), above 1.5 g
         if gee > 1.5 {
             spring *= 3.0;
@@ -613,6 +643,8 @@ impl Structure {
                             let along = (compression / cos).min(gear.suspension_m);
                             let (k, d) = self.wheel_springs[i].step(
                                 &gear.spring,
+                                p.part_control(i).wheel_suspension_manual,
+                                gear.suspension_m,
                                 along / gear.suspension_m.max(1e-6),
                                 mass.mass_t,
                                 gravity / ose_data::G0,
@@ -620,7 +652,7 @@ impl Structure {
                                 if grounded > 0 { grounded } else { gear_count },
                                 dt,
                             );
-                            (k * along * cos - d * speed).max(0.0)
+                            k * along * cos - d * speed
                         }
                         _ => suspension_force(
                             compression,
@@ -637,7 +669,8 @@ impl Structure {
                     // the load, rising from nothing over the first `FrictionAdherent` m/s of slide
                     // (VehiclePhysics' friction curve on the original's legs), never more than stops
                     // the foot's share of the craft this tick
-                    let load = force.length();
+                    // (a wheel's damper may pull, as Unity's WheelCollider's does, but it carries no load then)
+                    let load = push.max(0.0);
                     let foot_v = p.v + omega.cross(arm) - spin(body).cross(foot);
                     let slide = foot_v - n * foot_v.dot(n);
                     let slide_mps = slide.length();
