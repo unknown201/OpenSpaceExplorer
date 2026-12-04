@@ -372,7 +372,7 @@ fn drive_ahead(p: &Powered) -> DVec3 {
         // as `Drive::direction` lays it out: `forward` along the vessel's x and z (z its top, the roll
         // reference)
         let [fx, fz] = p.drive.forward;
-        world(flight::vessel_basis(p), DVec3::new(fx, 0.0, fz))
+        world(flight::vessel_basis(p), DVec3::new(fx, 0.0, -fz))
     };
     let flat = ahead - up * ahead.dot(up);
     if flat.length() > 1e-6 {
@@ -396,7 +396,7 @@ fn drive_reads_body(p: &mut Powered, body: &Body) {
         heading
     } else {
         let [fx, fz] = p.drive.forward;
-        (heading - fx.atan2(fz)).rem_euclid(std::f64::consts::TAU)
+        (heading - fx.atan2(fz) + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
     };
     p.drive.speed_mps = ground.dot(ahead);
     p.drive.lateral_mps = ground.dot(ahead.cross(p.r.normalized()).normalized());

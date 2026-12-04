@@ -961,7 +961,9 @@ impl Drive {
     /// The direction it drives in on the ground at `r`.
     pub fn direction(&self, r: DVec3) -> DVec3 {
         let (up, _, _) = surface_frame(r);
-        let z = self.roll_ref(r);
+        // `forward` is in vessel axes, whose z is the craft's -Z: the roll reference (the craft's +Z) turned
+        // round. The Inquisitive Rover drives toward its craft -Z, its narrow steering pair leading, as in KSP2
+        let z = -self.roll_ref(r);
         let x = up.cross(z);
         (z * self.forward[1] + x * self.forward[0]).normalized()
     }

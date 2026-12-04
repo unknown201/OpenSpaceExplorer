@@ -4919,8 +4919,9 @@ mod tests {
             .to_radians()
             * 600_000.0;
         assert!(moved > 40.0, "drove {moved} m");
-        // heading north: latitude grows
-        assert!(lat1 > lat0, "{lat0} -> {lat1}");
+        // set down with its craft +Z (the roll reference) north, it drives toward its craft -Z, its narrow
+        // steering pair leading as KSP2's does (strike roverline: braking loads that pair): south
+        assert!(lat1 < lat0, "{lat0} -> {lat1}");
         assert!(p.drive.powered > 0.9, "the batteries feed the motors");
         // steering turns it
         u.set_drive(v, 1.0, 1.0, false);
