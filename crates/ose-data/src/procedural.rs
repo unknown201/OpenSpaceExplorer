@@ -481,9 +481,12 @@ pub struct PosedMesh {
     pub triangles: Vec<u32>,
 }
 
+/// Hull points and their outward triangles.
+type Hull = (Vec<[f64; 3]>, Vec<[usize; 3]>);
+
 /// The faces of the convex hull of `points`, wound outward (incremental hull). `None` when the points span
 /// no volume.
-fn convex_hull(points: &[[f64; 3]]) -> Option<(Vec<[f64; 3]>, Vec<[usize; 3]>)> {
+fn convex_hull(points: &[[f64; 3]]) -> Option<Hull> {
     let mut pts: Vec<[f64; 3]> = points
         .iter()
         .copied()
@@ -565,7 +568,7 @@ fn hull_inertia_per_t(points: &[[f64; 3]], about: [f64; 3]) -> Option<[[f64; 3];
             }
         }
     }
-    if !(volume > 0.0) {
+    if volume.is_nan() || volume <= 0.0 {
         return None;
     }
     let s = second.map(|r| r.map(|x| x / volume));
