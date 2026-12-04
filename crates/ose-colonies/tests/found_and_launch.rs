@@ -162,6 +162,9 @@ fn a_colony_on_the_mun_stocks_fuel_and_launches_from_its_pad() {
     // the next colony takes a new id after a load
     let mut again = again;
     let far = on_surface(&mut w, mun, &with_trunk(&m.unity, 0.0), -30.0, 100.0);
+    // launched as KSP2 does, it may carry nobody (its first command part is a probe core): seat a Kerbal
+    let seat = w.u.crew_seats(far)[0];
+    w.u.set_crew(far, vec![(seat, "Valentina Kerman".to_string())]);
     for _ in 0..20 {
         w.u.step();
     }

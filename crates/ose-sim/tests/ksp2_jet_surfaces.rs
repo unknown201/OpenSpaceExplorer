@@ -181,7 +181,9 @@ fn ksp2_jet_answers_a_half_pitch_input_as_in_ksp2() {
     let dt = 1.0 / TICKS_PER_SECOND as f64;
     for k in 1..=(1.9 / dt) as usize {
         let t = start_t + k as f64 * dt;
-        let input = if (t0..t0 + 1.5).contains(&t) {
+        // KSP2's surfaces first push on the air 3 ticks after its stick moves (as in ksp2_plane_airfly)
+        let lag = 3.0 * dt;
+        let input = if (t0 + lag..t0 + 1.5 + lag).contains(&t) {
             -0.5
         } else {
             0.0

@@ -4883,9 +4883,13 @@ mod tests {
         let spec = flight::FlightSpec::from_report(&report, &[], &[], 1.5);
         let v = u.spawn_powered_on_surface("Rover", body, spec, 0.0, 0.0);
         u.set_structure(v, structure::Structure::build(c, &defs, &res));
-        u.step();
+        // settle as KSP2's pilot does: KSP2 sizes the first spring for the whole rover before its wheels share it,
+        // so it bobs as it is set down and settles in about 4 s
+        for _ in 0..(5 * TICKS_PER_SECOND) {
+            u.step();
+        }
         let p0 = u.powered(v).unwrap().clone();
-        assert!(p0.landed && !p0.tipped);
+        assert!((p0.landed || p0.ground_contact) && !p0.tipped);
         assert_eq!(p0.drive.wheels.len(), 6, "six motor wheels");
         assert_eq!(
             p0.drive.forward,
@@ -4907,7 +4911,7 @@ mod tests {
             u.step();
         }
         let p = u.powered(v).unwrap().clone();
-        assert!(p.landed && !p.crashed);
+        assert!((p.landed || p.ground_contact) && !p.crashed);
         assert!(
             p.drive.speed_mps > 5.0 && p.drive.speed_mps < 12.0,
             "{} m/s",
@@ -4919,26 +4923,65 @@ mod tests {
             .to_radians()
             * 600_000.0;
         assert!(moved > 40.0, "drove {moved} m");
-        // heading north: latitude grows
-        assert!(lat1 > lat0, "{lat0} -> {lat1}");
+        // set down with its craft +Z (the roll reference) north, it drives toward its craft -Z, its narrow
+        // steering pair leading as KSP2's does (strike roverline: braking loads that pair): south
+        assert!(lat1 < lat0, "{lat0} -> {lat1}");
         assert!(p.drive.powered > 0.9, "the batteries feed the motors");
-        // steering turns it
+        // brakes stop it on a straight run, pitching it onto its narrow pair and rocking it back, as KSP2's
+        // (strike roverline, brakes from 8.8 m/s: 13.4 degrees nose down 1.7 s on, 11.2 back 1.8 s after, moving
+        // at under 0.4 m/s from then on, 0.1 after 5 s)
+        let pitch = |u: &Universe| {
+            let p = u.powered(v).unwrap();
+            let (_, _, z) = flight::vessel_basis(p);
+            z.dot(p.r.normalized()).clamp(-1.0, 1.0).asin().to_degrees()
+        };
+        u.set_drive(v, 0.0, 0.0, true);
+        let (mut down, mut back) = (0.0f64, 0.0f64);
+        for _ in 0..(5 * TICKS_PER_SECOND) {
+            u.step();
+            down = down.max(pitch(&u));
+            back = back.min(pitch(&u));
+        }
+        assert!(
+            down > 10.0 && down < 18.0,
+            "pitched {down} degrees onto its nose"
+        );
+        assert!(back < -7.0 && back > -15.0, "rocked back {back} degrees");
+        let crawl = u.powered(v).unwrap().drive.speed_mps.abs();
+        assert!(crawl < 0.4, "{crawl} m/s 5 s on");
+        // full steering at full speed spins it and rolls it over, as it does KSP2's (strike roverswerve: from
+        // 8.9 m/s, 3 s of full steer and full throttle turn it about 220 degrees and lean it about 30 degrees;
+        // braking then rolls it over one rear wheel onto its probe core and dish, past 90 degrees 1.2 s on and
+        // 122-130 at most). Ours leans 35 degrees as the brakes come on and goes over more slowly, past 90 about
+        // 3 s on.
+        u.set_drive(v, 1.0, 0.0, false);
+        for _ in 0..(10 * TICKS_PER_SECOND) {
+            u.step();
+        }
+        let p = u.powered(v).unwrap().clone();
+        assert!(p.drive.speed_mps > 7.5, "{} m/s", p.drive.speed_mps);
+        let h0 = p.drive.heading_rad;
+        let tilt = |u: &Universe| {
+            let p = u.powered(v).unwrap();
+            let (_, y, _) = flight::vessel_basis(p);
+            y.dot(p.r.normalized()).clamp(-1.0, 1.0).acos().to_degrees()
+        };
         u.set_drive(v, 1.0, 1.0, false);
         for _ in 0..(3 * TICKS_PER_SECOND) {
             u.step();
         }
-        let turned = u.powered(v).unwrap().drive.heading_rad;
-        assert!(turned > 0.3 && turned < 6.0, "turned right to {turned} rad");
-        // brakes stop it
+        let turned =
+            (u.powered(v).unwrap().drive.heading_rad - h0).rem_euclid(std::f64::consts::TAU);
+        assert!(turned > 2.5 && turned < 5.0, "turned right by {turned} rad");
+        let lean = tilt(&u);
+        assert!(lean > 25.0 && lean < 45.0, "leaning {lean} degrees");
         u.set_drive(v, 0.0, 0.0, true);
+        let mut most = 0.0f64;
         for _ in 0..(5 * TICKS_PER_SECOND) {
             u.step();
+            most = most.max(tilt(&u));
         }
-        assert_eq!(
-            u.powered(v).unwrap().drive.speed_mps,
-            0.0,
-            "braked to a stop"
-        );
+        assert!(most > 90.0, "rolled to {most} degrees");
     }
 
     /// Stock Inquisitive Rover on level Kerbin ground driven with the KSP2 parity schedule (T16): full wheel
@@ -4981,7 +5024,7 @@ mod tests {
             u.step();
             let p = u.powered(v).unwrap();
             assert!(
-                p.landed && !p.tipped && !p.crashed,
+                (p.landed || p.ground_contact) && !p.tipped && !p.crashed,
                 "on its wheels at {t} s"
             );
             let turn = (p.drive.heading_rad - heading + std::f64::consts::PI)
@@ -5031,7 +5074,12 @@ mod tests {
         }
         // the brakes come on over a second, then hold the wheels and stop it
         assert!(at(20.0).1 > 7.0, "{:?}", at(20.0));
-        assert!(at(21.5).1 < 0.3, "{:?}", at(21.5));
+        // and it rocks on its springs as KSP2's does: slowest at 21.1 s (0.05 m/s), back up to 0.39 at 21.7 s
+        // and slowest again near 23.0 s (0.03)
+        assert!(at(21.1).1 < 0.15, "{:?}", at(21.1));
+        let rocking = at(21.7).1;
+        assert!(rocking > 0.25 && rocking < 0.5, "{:?}", at(21.7));
+        assert!(at(23.0).1 < 0.2, "{:?}", at(23.0));
         // half throttle with full steering: a tight, slow turn (KSP2 1.20/1.62/2.24 m/s turning at
         // 0.70/1.05/1.41 rad/s). The turn builds up against the craft's yaw inertia; standing as built,
         // this rover turns against the inertia about its own forward axis (4.3 t·m² with KSP2's measured

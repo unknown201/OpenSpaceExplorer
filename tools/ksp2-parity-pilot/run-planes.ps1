@@ -18,11 +18,16 @@
   nose is 10 degrees up, SAS holds 20 s, pitch down, bank. Logged every tick: jetfly-trace.csv (speed, altitude,
   pitch, roll, inputs, thrust), jetfly-forces.csv (every part's airflow forces) and jetfly-surfaces.csv (each
   control surface's deflection). About 4 minutes each. Pass -Scenarios small (etc.) to run only some.
+
+  -Mode airfly flies each plane in the air instead (AirFly.cs): placed 3 km up at 140 m/s, SAS prograde 4 s, then SAS
+  off and pitch, roll and yaw pulses of 0.5 for 1 s each -> reference\ksp2-airfly-<name> (airfly-trace.csv,
+  airfly-forces.csv, airfly-surfaces.csv).
 #>
 param(
     [string]$Ksp2 = "C:\Program Files (x86)\Steam\steamapps\common\Kerbal Space Program 2",
     [string[]]$Scenarios = @("small", "swept", "straight", "booster"),
-    [int]$TimeoutMinutes = 20
+    [int]$TimeoutMinutes = 20,
+    [ValidateSet("jetfly", "airfly")][string]$Mode = "jetfly"
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -79,7 +84,7 @@ try {
     foreach ($s in $Scenarios) {
         $out = Join-Path $pilotDir "out"
         if (Test-Path $out) { Remove-Item -Recurse -Force $out }
-        Set-Content -Path (Join-Path $pilotDir "run.txt") -Value "jetfly $s" -Encoding ascii -NoNewline
+        Set-Content -Path (Join-Path $pilotDir "run.txt") -Value "$Mode $s" -Encoding ascii -NoNewline
         Write-Host "Starting KSP2 for '$s'..."
         Start-Process "steam://rungameid/954850"
         $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
@@ -95,12 +100,12 @@ try {
             Stop-Process -Name "KSP2_x64" -Force
             Start-Sleep -Seconds 5
         }
-        $dest = Join-Path $repo ("reference\" + $outNames[$s])
+        $dest = Join-Path $repo ("reference\" + $(if ($Mode -eq "airfly") { $outNames[$s] -replace "^ksp2-plane-", "ksp2-airfly-" } else { $outNames[$s] }))
         if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
         if (Test-Path $out) { Copy-Item -Recurse -Force $out $dest }
         $ok = Test-Path (Join-Path $dest "done.txt")
         $log = Join-Path $dest "steps.log"
-        if ((Test-Path $log) -and -not (Select-String -Quiet -SimpleMatch -Path $log -Pattern "scenario jetfly $s")) { Write-Warning "steps.log does not name scenario jetfly $s" }
+        if ((Test-Path $log) -and -not (Select-String -Quiet -SimpleMatch -Path $log -Pattern "scenario $Mode $s")) { Write-Warning "steps.log does not name scenario $Mode $s" }
         Write-Host ("'$s': " + $(if ($ok) { "done" } else { "did not finish" }) + " -> $dest")
     }
 }

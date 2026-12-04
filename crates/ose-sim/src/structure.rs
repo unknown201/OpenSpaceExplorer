@@ -243,6 +243,9 @@ pub struct Structure {
     /// Each part's electric charge use and production, and crew capacity.
     pub electric: Vec<ose_data::Electric>,
     pub crew: Vec<u32>,
+    /// Each command part's `Data_Command.minimumCrew` (None for parts without `Module_Command`): the
+    /// Kerbals it needs to give control, and those KSP2 seats in it at launch.
+    pub(crate) command_min_crew: Vec<Option<u32>>,
     /// Each part's crash tolerance, m/s.
     pub crash_tolerance: Vec<f64>,
     /// Parts under the sea surface after the last surface step, and those that struck the water this
@@ -964,6 +967,19 @@ impl Structure {
         let crew = (0..n)
             .map(|i| def_of(i).map(|d| d.crew_capacity).unwrap_or(0))
             .collect();
+        let command_min_crew = (0..n)
+            .map(|i| {
+                def_of(i)
+                    .filter(|d| {
+                        d.module_names
+                            .iter()
+                            .any(|m| m == "PartComponentModule_Command")
+                    })
+                    // the stock crewed command parts need one Kerbal, probe cores none (the catalog
+                    // keeps no Data_Command; KSP2 seats one in a crewed pod at launch)
+                    .map(|d| d.crew_capacity.min(1))
+            })
+            .collect();
         let experiments = (0..n)
             .flat_map(|i| {
                 def_of(i)
@@ -1197,6 +1213,7 @@ impl Structure {
             electric,
             antenna_deployable,
             crew,
+            command_min_crew,
             experiments,
             part_ids: craft.parts.iter().map(|p| p.part_id.clone()).collect(),
             part_guids: craft.parts.iter().map(|p| p.guid.clone()).collect(),
@@ -2636,9 +2653,7 @@ impl Structure {
                     let (speed, mach) = self
                         .last_airflow
                         .map(|flow| {
-                            let speed = self
-                                .air_at_offset(i, self.control_offset(i), flow, centre)
-                                .length();
+                            let speed = self.part_air_velocity(i, flow, centre).length();
                             (speed, flow.mach(speed))
                         })
                         .unwrap_or((self.last_air_speed_mps, env.mach));
@@ -2904,6 +2919,12 @@ impl Structure {
         if self.is_wheel(i) {
             // the wheel's rim: points round a sphere of its radius about its hub, hanging free
             let c = self.wheel_hub(i);
+            // a rover wheel's tyre has no collider of its own: KSP2 leaves its `col_cylinder_32` disabled, and
+            // only the WheelCollider's ray touches the ground (strike gear colliders.csv). Braked onto its
+            // nose, the truck tips on over its front wheels' rays (strike truck "-springs")
+            if self.part_ids[i].starts_with("wheel_") {
+                return Vec::new();
+            }
             let r = self.gear_defs[i].as_ref().map_or(0.0, |g| g.radius_m);
             let d = r / 3f64.sqrt();
             let mut out = Vec::with_capacity(14);
@@ -3124,7 +3145,7 @@ impl Structure {
                 // a level craft's belly is craft +Z, toward the ground, so its craft +X is to its left
                 [r.y, -r.x]
             } else {
-                [r.x * f0 - r.z * f1, -(r.x * f1 + r.z * f0)]
+                [r.x * f0 - r.z * f1, r.x * f1 + r.z * f0]
             }
         };
         let previous = std::mem::take(&mut p.drive.wheels);
@@ -5718,12 +5739,7 @@ impl Structure {
         fixed + moving
     }
     fn lifting_at(&self, part: usize, flow: Airflow, centre: DVec3, moving: bool) -> DVec3 {
-        let point = if moving {
-            self.control_offset(part)
-        } else {
-            self.lift_offset(part)
-        };
-        let v = self.air_at_offset(part, point, flow, centre);
+        let v = self.part_air_velocity(part, flow, centre);
         let speed = v.length();
         if speed <= 0. {
             return DVec3::ZERO;
@@ -5908,14 +5924,10 @@ impl Structure {
             self.pressure_offsets_m[i] + self.control_pressure_offsets_m[i],
         )
     }
-    fn air_at_offset(&self, i: usize, offset: DVec3, flow: Airflow, centre: DVec3) -> DVec3 {
-        let r = self.rigid.rest_position(i) + offset - centre;
-        let (x, y, z) = flow.frame;
-        flow.velocity + flow.angular_velocity.cross(x * r.x + y * r.y + z * r.z)
-    }
-    /// The air past part `i` as `Module_Drag` sees it: the part's own velocity
+    /// The air past part `i` as `Module_Drag` and `Module_LiftingSurface` see it: the part's own velocity
     /// (`PartBehavior.VelocityRelativeToSOIBodyFrame`, its rigidbody's centre of mass), not the velocity at
-    /// its centre of pressure. A part spinning about its own centre of mass gets no damping from its drag.
+    /// its centre of pressure. A part spinning about its own centre of mass gets no damping from its drag, and
+    /// a wing's flap lifts in the air its wing's centre of mass meets, however far behind it sits.
     fn part_air_velocity(&self, i: usize, flow: Airflow, centre: DVec3) -> DVec3 {
         let r = self.rigid.rest_mass_position(i) - centre;
         let (x, y, z) = flow.frame;
@@ -5943,7 +5955,7 @@ impl Structure {
                 {
                     return None;
                 }
-                let v = self.air_at_offset(i, self.lift_offset(i), flow, centre);
+                let v = self.part_air_velocity(i, flow, centre);
                 let speed = v.length();
                 if speed <= 0.0 {
                     return None;
@@ -6283,9 +6295,7 @@ impl Structure {
             if range <= 0.0 || share <= 0.0 || !self.lifting_surface_active(i) {
                 continue;
             }
-            let speed = self
-                .air_at_offset(i, self.control_offset(i), flow, c)
-                .length();
+            let speed = self.part_air_velocity(i, flow, c).length();
             let q = 0.5 * flow.density * speed * speed;
             let mach = flow.mach(speed);
             let lift = q
@@ -6979,12 +6989,7 @@ mod tests {
             density: 1.0,
             speed_of_sound: 100.0,
         };
-        let velocity = s.air_at_offset(
-            wing,
-            s.lift_offset(wing),
-            flow,
-            s.mass_properties().centre_m,
-        );
+        let velocity = s.part_air_velocity(wing, flow, s.mass_properties().centre_m);
         let travel = velocity.normalized();
         let expected = s.lifting_force(
             wing,
@@ -7141,7 +7146,7 @@ mod tests {
     }
 
     #[test]
-    fn named_lifting_point_drives_local_airflow_and_damping_at_zero_bulk_speed() {
+    fn a_named_lifting_point_places_the_force_while_the_part_centre_of_mass_sets_its_air() {
         let (mut s, p, wing) = airflow_fixture();
         let at =
             s.mass_properties().centre_m - s.rigid.rest_position(wing) + DVec3::new(2.0, 0.0, 0.0);
@@ -7170,9 +7175,21 @@ mod tests {
             speed_of_sound: 100.0,
         };
         let out = s.aerodynamics_local(0, flow);
-        assert!((out.lift_kn - DVec3::new(0.0, -0.072, 0.0)).length() < 1e-10);
-        assert!((out.torque_knm - DVec3::new(0.0, 0.0, -0.144)).length() < 1e-10);
-        assert!(out.torque_knm.dot(flow.angular_velocity) < 0.0);
+        // KSP2's `Module_LiftingSurface` lifts in the air its part's rigidbody meets
+        // (`VelocityRelativeToSOIBodyFrameInPhysicsSpace`), whatever point it names: moving that point moves where
+        // the lift acts, not how much of it there is.
+        assert!(out.lift_kn.length() > 1e-4);
+        let frame = s.lift_defs[wing]
+            .as_mut()
+            .unwrap()
+            .0
+            .reference_frame
+            .as_mut()
+            .unwrap();
+        frame.position_m = crate::rigid::to_vessel(at + DVec3::new(0.0, 0.0, 3.0));
+        let moved = s.aerodynamics_local(0, flow);
+        assert!((moved.lift_kn - out.lift_kn).length() < 1e-12);
+        assert!((moved.torque_knm - out.torque_knm).length() > 1e-4);
     }
 
     #[test]
@@ -7467,7 +7484,7 @@ mod tests {
     }
 
     #[test]
-    fn local_airflow_uses_each_distinct_force_point_including_zero_centre_airspeed() {
+    fn a_wing_spinning_about_its_own_centre_of_mass_meets_no_air() {
         let (mut s, _, wing) = airflow_fixture();
         s.net.dry_t.fill(0.0);
         s.net.dry_t[wing] = 1.0;
@@ -7508,12 +7525,12 @@ mod tests {
             speed_of_sound: 100.0,
         };
         let out = s.aerodynamics_local(0, flow);
-        // The wing's lifting surface sees the air at its own pressure point (1 m/s); body drag sees the
-        // part's own velocity (`Module_Drag`: its rigidbody), still here since it spins about its own
-        // centre of mass, so there is no body drag.
+        // Body drag (`Module_Drag`) and the lifting surface (`Module_LiftingSurface`) both see the part's own
+        // velocity, its rigidbody's, which is still here: the wing spins about its own centre of mass, so though
+        // its pressure point moves at 1 m/s it gets neither drag nor lift.
         assert_eq!(out.drag_kn, DVec3::ZERO);
-        assert!((out.lift_kn - DVec3::new(0.0, -0.018, 0.0)).length() < 1e-12);
-        assert!((out.torque_knm - DVec3::new(0.0, 0.0, -0.018)).length() < 1e-12);
+        assert_eq!(out.lift_kn, DVec3::ZERO);
+        assert_eq!(out.torque_knm, DVec3::ZERO);
     }
 
     #[test]

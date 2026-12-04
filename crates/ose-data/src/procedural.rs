@@ -481,6 +481,141 @@ pub struct PosedMesh {
     pub triangles: Vec<u32>,
 }
 
+/// Hull points and their outward triangles.
+type Hull = (Vec<[f64; 3]>, Vec<[usize; 3]>);
+
+/// The faces of the convex hull of `points`, wound outward (incremental hull). `None` when the points span
+/// no volume.
+fn convex_hull(points: &[[f64; 3]]) -> Option<Hull> {
+    let mut pts: Vec<[f64; 3]> = points
+        .iter()
+        .copied()
+        .filter(|p| p.iter().all(|x| x.is_finite()))
+        // seams repeat a vertex a rounding apart: one copy each, or the near-twins make sliver faces
+        .map(|p| p.map(|x| (x * 1e5).round() / 1e5))
+        .collect();
+    pts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    pts.dedup();
+    let scale = pts
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |m, x| m.max(x.abs()))
+        .max(1e-9);
+    let eps = 1e-7 * scale;
+    // a starting tetrahedron from the extremes
+    let a = 0;
+    let b = (0..pts.len())
+        .max_by(|&i, &j| len(sub(pts[i], pts[a])).total_cmp(&len(sub(pts[j], pts[a]))))?;
+    let line = sub(pts[b], pts[a]);
+    let c = (0..pts.len()).max_by(|&i, &j| {
+        len(cross(line, sub(pts[i], pts[a]))).total_cmp(&len(cross(line, sub(pts[j], pts[a]))))
+    })?;
+    let normal = cross(line, sub(pts[c], pts[a]));
+    let d = (0..pts.len()).max_by(|&i, &j| {
+        dot(normal, sub(pts[i], pts[a]))
+            .abs()
+            .total_cmp(&dot(normal, sub(pts[j], pts[a])).abs())
+    })?;
+    let height = dot(normal, sub(pts[d], pts[a]));
+    if len(normal) < eps * eps || height.abs() < eps * len(normal) {
+        return None;
+    }
+    let mut faces: Vec<[usize; 3]> = if height < 0.0 {
+        vec![[a, b, c], [a, d, b], [b, d, c], [c, d, a]]
+    } else {
+        vec![[a, c, b], [a, b, d], [b, c, d], [c, a, d]]
+    };
+    // how far `p` stands outside face `f` (negative inside)
+    let height = |f: &[usize; 3], p: [f64; 3]| {
+        let n = cross(sub(pts[f[1]], pts[f[0]]), sub(pts[f[2]], pts[f[0]]));
+        let l = len(n);
+        if l > 0.0 {
+            dot(n, sub(p, pts[f[0]])) / l
+        } else {
+            f64::NEG_INFINITY
+        }
+    };
+    // Quickhull: every face keeps the points outside it; the farthest of them joins the hull next, so no
+    // point a hair off a face ever does (those slivers break the hull's winding)
+    let assign = |faces: &[[usize; 3]], outside: &mut Vec<Vec<usize>>, candidates: &[usize]| {
+        for &i in candidates {
+            if let Some(k) = (0..faces.len()).find(|&k| height(&faces[k], pts[i]) > eps) {
+                outside[k].push(i);
+            }
+        }
+    };
+    let mut outside = vec![Vec::new(); faces.len()];
+    let rest: Vec<usize> = (0..pts.len())
+        .filter(|i| ![a, b, c, d].contains(i))
+        .collect();
+    assign(&faces, &mut outside, &rest);
+    while let Some(k) = (0..faces.len()).find(|&k| !outside[k].is_empty()) {
+        let apex = *outside[k]
+            .iter()
+            .max_by(|&&i, &&j| height(&faces[k], pts[i]).total_cmp(&height(&faces[k], pts[j])))?;
+        let p = pts[apex];
+        let seen: Vec<bool> = faces.iter().map(|f| height(f, p) > eps).collect();
+        let edges: std::collections::HashSet<(usize, usize)> = faces
+            .iter()
+            .zip(&seen)
+            .filter(|(_, s)| **s)
+            .flat_map(|(f, _)| [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])])
+            .collect();
+        let mut orphans = Vec::new();
+        let mut kept = Vec::new();
+        let mut kept_outside = Vec::new();
+        for ((f, o), s) in faces.iter().zip(outside).zip(&seen) {
+            if *s {
+                orphans.extend(o.into_iter().filter(|&i| i != apex));
+            } else {
+                kept.push(*f);
+                kept_outside.push(o);
+            }
+        }
+        let first_new = kept.len();
+        for &(u, v) in &edges {
+            if !edges.contains(&(v, u)) {
+                kept.push([u, v, apex]);
+                kept_outside.push(Vec::new());
+            }
+        }
+        faces = kept;
+        outside = kept_outside;
+        for i in orphans {
+            if let Some(k) = (first_new..faces.len()).find(|&k| height(&faces[k], pts[i]) > eps) {
+                outside[k].push(i);
+            }
+        }
+    }
+    Some((pts, faces))
+}
+
+/// Inertia per tonne of a uniform solid filling the convex hull of `points`, about `about` (the tensor PhysX
+/// gives a convex collider, carried to the body's centre of mass).
+fn hull_inertia_per_t(points: &[[f64; 3]], about: [f64; 3]) -> Option<[[f64; 3]; 3]> {
+    let (pts, faces) = convex_hull(points)?;
+    let (mut volume, mut second) = (0.0, [[0.0; 3]; 3]);
+    for f in &faces {
+        let [a, b, c] = f.map(|k| sub(pts[k], about));
+        let v = dot(a, cross(b, c)) / 6.0;
+        volume += v;
+        let s = add(add(a, b), c);
+        for i in 0..3 {
+            for j in 0..3 {
+                second[i][j] += v / 20.0 * (a[i] * a[j] + b[i] * b[j] + c[i] * c[j] + s[i] * s[j]);
+            }
+        }
+    }
+    if volume.is_nan() || volume <= 0.0 {
+        return None;
+    }
+    let s = second.map(|r| r.map(|x| x / volume));
+    let trace = s[0][0] + s[1][1] + s[2][2];
+    Some(std::array::from_fn(|i| {
+        std::array::from_fn(|j| if i == j { trace - s[i][j] } else { -s[i][j] })
+    }))
+}
+
 /// A drag cube as the original renders it (`DragCubeGenerator`): silhouette area per face (+X, -X, +Y, -Y,
 /// +Z, -Z), and the bounds' centre and size.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -724,7 +859,7 @@ pub struct WingResult {
     pub ctrl_center_m: [f64; 3],
     /// What the editor shows per slider: metres or degrees.
     pub measurements: Vec<(String, f64)>,
-    /// Inertia per tonne about `cube.center`, as a uniform box of the cube's size (part frame).
+    /// Inertia per tonne about `cube.center`: a uniform solid filling the baked mesh's convex hull (part frame).
     pub inertia_per_t: [[f64; 3]; 3],
 }
 
@@ -1115,12 +1250,16 @@ pub fn evaluate(part_id: &str, shape: &WingShape, mirrored: bool) -> Option<Wing
         _ => (0.0, [0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]),
     };
     let fixed = k * total_area - moving;
-    let [sx, sy, sz] = cube.size;
-    let inertia_per_t = [
-        [(sy * sy + sz * sz) / 12.0, 0.0, 0.0],
-        [0.0, (sx * sx + sz * sz) / 12.0, 0.0],
-        [0.0, 0.0, (sx * sx + sy * sy) / 12.0],
-    ];
+    // The collider is the baked mesh's convex hull: PhysX spreads the mass through it, about the centre of mass
+    // the part sets (the drag cube's centre).
+    let inertia_per_t = hull_inertia_per_t(&all_points, cube.center).unwrap_or_else(|| {
+        let [sx, sy, sz] = cube.size;
+        [
+            [(sy * sy + sz * sz) / 12.0, 0.0, 0.0],
+            [0.0, (sx * sx + sz * sz) / 12.0, 0.0],
+            [0.0, 0.0, (sx * sx + sy * sy) / 12.0],
+        ]
+    });
     let measurements = option
         .sliders
         .iter()
@@ -1244,6 +1383,46 @@ pub fn flight(part_id: &str, shape: &WingShape, mirrored: bool) -> Option<PartFl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box's corners, its faces' many near-coplanar points (a fine grid, each a rounding off its face) and
+    /// points inside: the hull is the box, so its tensor is the box's.
+    #[test]
+    fn a_hull_full_of_coplanar_points_is_the_box_they_sit_on() {
+        let (sx, sy, sz) = (0.25, 8.0, 10.0);
+        let mut points = Vec::new();
+        for i in 0..=20 {
+            for j in 0..=20 {
+                let (u, v) = (i as f64 / 20.0, j as f64 / 20.0);
+                let wobble = 1e-9 * ((i * 7 + j * 13) % 5) as f64;
+                for side in [0.0, 1.0] {
+                    points.push([side * sx + wobble, u * sy, v * sz]);
+                    points.push([u * sx, side * sy - wobble, v * sz]);
+                    points.push([u * sx, v * sy, side * sz + wobble]);
+                }
+                points.push([0.5 * sx, u * sy * 0.9 + 0.1, v * sz * 0.9 + 0.1]);
+            }
+        }
+        let centre = [sx / 2.0, sy / 2.0, sz / 2.0];
+        let t = hull_inertia_per_t(&points, centre).unwrap();
+        let want = [
+            (sy * sy + sz * sz) / 12.0,
+            (sx * sx + sz * sz) / 12.0,
+            (sx * sx + sy * sy) / 12.0,
+        ];
+        for (k, row) in t.iter().enumerate() {
+            assert!(
+                (row[k] - want[k]).abs() < 1e-3 * want[k],
+                "{k}: {} vs {}",
+                row[k],
+                want[k]
+            );
+            for (j, x) in row.iter().enumerate() {
+                if j != k {
+                    assert!(x.abs() < 1e-6, "off-diagonal {k}{j}: {x}");
+                }
+            }
+        }
+    }
 
     fn shape(values: &[(&str, f64)]) -> WingShape {
         WingShape {

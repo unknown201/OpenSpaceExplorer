@@ -496,12 +496,20 @@ impl Universe {
             .unwrap_or_default()
     }
 
+    /// Crew a freshly launched vessel nobody chose a crew for, as KSP2's launch does
+    /// (`OABProvider.SpawnAssembly` -> `VesselComponent.AutoPopulateCrewPartIfNeeded`): only when the vessel
+    /// has no source of control, and then only the first command part, with its `minimumCrew` Kerbals.
+    /// `HasSourceOfControl` holds every command part's crew (none yet) against the FIRST command part's
+    /// `minimumCrew`, so a vessel whose first command part is a probe core (minimum 0) launches empty and
+    /// one led by a crewed pod launches with one Kerbal in it, however many seats it has (KSP2's
+    /// Stock09_Truck weighed 12.695 t on Runway_1: its dry parts and one 0.095 t Kerbal, not three).
     pub fn crew_vessel(&mut self, e: Entity, roster: &[String]) -> Vec<(usize, String)> {
         let Some(seats) = self.world.get::<structure::Structure>(e).map(|st| {
             (0..st.rigid.len())
                 .filter(|&i| st.rigid.present[i])
-                .flat_map(|i| std::iter::repeat_n(i, st.crew[i] as usize))
-                .collect::<Vec<usize>>()
+                .find_map(|i| st.command_min_crew[i].map(|min| (i, min.min(st.crew[i]))))
+                .map(|(i, min)| vec![i; min as usize])
+                .unwrap_or_default()
         }) else {
             return Vec::new();
         };
