@@ -1,7 +1,7 @@
 //! KSP2 parity for the hangar's planes in the air (`tools/ksp2-parity-pilot/AirFly.cs`, `run-planes.ps1 -Mode
 //! airfly`): each plane is put where KSP2's was when its SAS let go (3 km up, about 140 m/s), turned and spinning
 //! as KSP2's was, and flown with the same stick: hands off, then half pitch, half roll and half yaw for a second
-//! each. Its attitude, speed and climb are held to KSP2's through the run.
+//! each. Its attitude, speed and climb are held to KSP2's through the run. Release builds only (CI runs them so).
 use std::collections::HashMap;
 
 use ose_math::DVec3;
@@ -343,6 +343,7 @@ fn within(name: &str, worst: [f64; 6], limit: [f64; 6]) {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore)]
 fn the_straight_winged_plane_answers_its_stick_in_the_air_as_in_ksp2() {
     let run = fly(
         "Small straight",
@@ -352,6 +353,7 @@ fn the_straight_winged_plane_answers_its_stick_in_the_air_as_in_ksp2() {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore)]
 fn the_swept_plane_answers_its_stick_in_the_air_as_in_ksp2() {
     let run = fly(
         "Small swept",
@@ -361,6 +363,7 @@ fn the_swept_plane_answers_its_stick_in_the_air_as_in_ksp2() {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore)]
 fn the_small_plane_answers_its_stick_in_the_air_as_in_ksp2() {
     let run = fly("Small", include_str!("data/ksp2-airfly-small/trace.csv"));
     within("small", report("small", &run), LIMIT_SMALL);
