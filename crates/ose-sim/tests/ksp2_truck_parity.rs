@@ -77,10 +77,22 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_braking_stands_it_on_its_
     // its 3.5/s rate. Ours drew 3.5 times that and ran flat in 15 s.
     println!("full drive used {used:.1} units (KSP2 92.9), speeds {speeds:.2?}");
     assert!((used - 92.9).abs() < 0.1 * 92.9, "used {used:.1}");
-    // KSP2's speed 2, 4, 7, 10 and 15 s into the drive. Ours runs about 6% slow (0.90 m/s against 0.97 in the
-    // first second, 13.9 against 14.96 at 15 s).
-    for (ours, ksp2) in speeds[1..].iter().zip([2.31, 4.58, 7.60, 10.51, 14.96]) {
-        assert!((ours - ksp2).abs() < 0.12 * ksp2, "{ours:.2} m/s vs {ksp2}");
+    // KSP2's speed 2, 4, 7, 10 and 15 s into the drive, less what Runway_1 gave it: driven east it runs downhill,
+    // 0.47° (the trace's vertical speed held at -0.0082 of its speed), 0.080 m/s² of gravity along it. Its tyres
+    // pushed as ours do (VPP's 1.50 kN a wheel at 5.6 m/s, ours 1.53 at 5.3; 1.43 at 14.1, ours 1.45 at 13.9),
+    // and with the slope taken out KSP2's truck gains speed as ours does on flat ground (strike truck, with vpp_*
+    // columns, 2026-12-04)
+    const RUNWAY_SLOPE_MPS2: f64 = 9.81 * 0.0082;
+    for ((ours, ksp2), secs) in speeds[1..]
+        .iter()
+        .zip([2.31, 4.58, 7.60, 10.51, 14.96])
+        .zip([2.0, 4.0, 7.0, 10.0, 15.0])
+    {
+        let flat = ksp2 - RUNWAY_SLOPE_MPS2 * secs;
+        assert!(
+            (ours - flat).abs() < 0.03 * flat,
+            "{ours:.2} m/s vs {flat:.2}"
+        );
     }
     // brakes from 14.5 m/s: KSP2's truck pitched onto its front wheels, bottomed them out, bounced and stood on
     // its nose (88°), pivoting where its tilted wheel colliders' rays met the ground, behind the tyres, until its
