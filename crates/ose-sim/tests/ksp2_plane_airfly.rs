@@ -10,13 +10,12 @@ use ose_sim::{flight, structure::Structure, Universe, TICKS_PER_SECOND};
 type Row = HashMap<String, String>;
 
 /// Ticks between a stick change in KSP2's trace and its first push on the air (see `fly`).
-const INPUT_LAG_TICKS: usize = 3;
-/// How far each plane may stray (see `report`). The straight-winged plane still climbs a few m/s slower than
-/// KSP2's after its pitch pulse; its wings weigh 4 to 6 percent more than KSP2's, from edge-on drag-cube areas
-/// a little larger than KSP2's render gives.
-const LIMIT_STRAIGHT: [f64; 6] = [1.5, 3.5, 1.5, 1.6, 6.0, 0.15];
-const LIMIT_SWEPT: [f64; 6] = [0.6, 3.0, 0.5, 0.3, 1.0, 0.1];
-const LIMIT_SMALL: [f64; 6] = [0.6, 5.0, 0.5, 0.3, 1.5, 0.1];
+const INPUT_LAG_TICKS: usize = 2;
+/// How far each plane may stray (see `report`). The wings weigh 4 to 6 percent more than KSP2's (docs/PHYSICS-GAPS.md
+/// P04), which these runs barely feel.
+const LIMIT_STRAIGHT: [f64; 6] = [1.0, 1.5, 1.5, 0.5, 1.0, 0.1];
+const LIMIT_SWEPT: [f64; 6] = [0.5, 0.8, 0.5, 0.3, 0.5, 0.1];
+const LIMIT_SMALL: [f64; 6] = [0.6, 1.5, 0.5, 0.3, 1.0, 0.15];
 
 fn csv(text: &str) -> Vec<Row> {
     let mut lines = text.lines();
@@ -197,9 +196,19 @@ fn released(
     p.landed = false;
     p.ground_contact = false;
     flight::set_vessel_top(&mut p, turn(old_top));
+    // KSP2's speeds are its root part's (`TelemetryComponent.RootVelocity`); the centre of mass trails it by the spin
+    p.v = p.v - w.cross(root_offset(&u, v, &p));
     u.set_powered(v, p);
     assert!(u.set_controls(v, 1.0, flight::Attitude::Free));
     (u, v, spin, top_axis)
+}
+
+/// The root part's origin from the centre of mass, world axes: where KSP2's telemetry reads the craft's velocity.
+fn root_offset(u: &Universe, v: bevy_ecs::entity::Entity, p: &flight::Powered) -> DVec3 {
+    let s = u.structure(v).unwrap();
+    let r = s.rigid.rest_position(0) - s.mass_properties().centre_m;
+    let (x, y, z) = flight::vessel_basis(p);
+    x * r.x + y * r.y + z * r.z
 }
 
 /// OSE flies `name`'s KSP2 airfly run from 2.5 s after SAS let go; returns, every 0.5 s, (t from the release,
@@ -244,9 +253,9 @@ fn fly(name: &str, trace: &str) -> Vec<(f64, [f64; 6], [f64; 6])> {
                 .unwrap()
         };
         let r = nearest(t);
-        // KSP2's stick reaches the air three frames after the row that logs it: the surfaces take it a frame
-        // later, lift reads their deflection a frame after that, and the trace logs a frame behind the forces
-        // (at a stick change the deflection log, the force log and the trace's spin each move a frame apart).
+        // KSP2's stick reaches the air two frames after the row that logs it: the surfaces take it a frame later
+        // and lift reads their deflection a frame after that. Two fits all three planes' pitch, roll and climb
+        // best (three and four fall further behind at every stick change).
         let input = nearest(t - INPUT_LAG_TICKS as f64 * dt);
         u.set_rotation(
             v,
@@ -268,7 +277,9 @@ fn fly(name: &str, trace: &str) -> Vec<(f64, [f64; 6], [f64; 6])> {
             let (cx, cy, cz) = flight::control_basis(p);
             let top = [cx, -cx, cz, -cz][top_axis];
             let (pitch, roll, heading) = attitude(cy, top, upv, north);
-            let srf = p.v - DVec3::new(0.0, 0.0, spin).cross(p.r);
+            // read where KSP2 reads it: at the root part (`TelemetryComponent.RootVelocity`)
+            let srf = p.v - DVec3::new(0.0, 0.0, spin).cross(p.r)
+                + (p.angvel + p.facing * p.roll_rate).cross(root_offset(&u, v, p));
             // KSP2's own pitch and roll from its attitude (its Roll_HorizonRelative reads the pitch)
             let kq = (num(r, "qx"), num(r, "qy"), num(r, "qz"), num(r, "qw"));
             let kup = -vec3(r, "g").normalized();
