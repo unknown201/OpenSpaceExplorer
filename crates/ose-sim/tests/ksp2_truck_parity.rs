@@ -77,16 +77,17 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
     // its 3.5/s rate. Ours drew 3.5 times that and ran flat in 15 s.
     println!("full drive used {used:.1} units (KSP2 92.9), speeds {speeds:.2?}");
     assert!((used - 92.9).abs() < 0.1 * 92.9, "used {used:.1}");
-    // KSP2's speed 2, 4, 7, 10 and 15 s into the drive. Ours runs about 8% slow throughout (and 19% in the first
-    // second, 0.79 against 0.97 m/s): a gap left in the tyre forces of the rolling body (#234, #235).
+    // KSP2's speed 2, 4, 7, 10 and 15 s into the drive. Ours runs about 6% slow (0.90 m/s against 0.97 in the
+    // first second, 13.9 against 14.96 at 15 s).
     for (ours, ksp2) in speeds[1..].iter().zip([2.31, 4.58, 7.60, 10.51, 14.96]) {
         assert!((ours - ksp2).abs() < 0.12 * ksp2, "{ours:.2} m/s vs {ksp2}");
     }
     // brakes from 14.5 m/s: KSP2's truck pitched onto its front wheels, bottomed them out, bounced and stood on
     // its nose (88°), pivoting where its tilted wheel colliders' rays met the ground, behind the tyres, until its
-    // cab touched (strike truck "-springs"). Driven on to KSP2's speed (ours runs 8% slow), on KSP2's automatic
-    // spring, its rays and its dampers pulling, ours follows it to 30° in the first second and rears to 55°,
-    // then drops back (KSP2's front wheels jitter between sticking and slipping and walk it on over)
+    // cab touched (strike truck "-springs"). Driven on to KSP2's speed, on KSP2's automatic spring, its rays, its
+    // dampers pulling and its tyres on VPP's Smooth friction curve, ours follows it to 17° in the first second
+    // and rears to 63°, stays up for 3 s, then drops back 7.5 s in (KSP2's front wheels jitter between sticking
+    // and slipping and walk it on over)
     while speed(&u) < 14.9 {
         run(&mut u, 0.1);
     }
@@ -94,14 +95,14 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
     run(&mut u, 3.0);
     u.set_drive(v, 0.0, 0.0, true);
     let mut dip: f64 = 0.0;
-    // (the 8 s KSP2's run held them)
-    for _ in 0..8 * TICKS_PER_SECOND {
+    // (the 8 s KSP2's run held them, and 2 s more for ours to settle back on its wheels)
+    for _ in 0..10 * TICKS_PER_SECOND {
         u.step();
         let p = u.powered(v).unwrap();
         dip = dip.max(-p.facing.dot(p.r.normalized()).asin().to_degrees());
     }
     println!("nose down {dip:.1}°");
-    assert!(dip > 45.0, "it rears onto its front wheels: {dip:.1}°");
+    assert!(dip > 55.0, "it rears onto its front wheels: {dip:.1}°");
     assert!(speed(&u) < 0.3, "the brakes stop it: {:.2} m/s", speed(&u));
     u.set_drive(v, 1.0, 0.0, false);
     run(&mut u, 2.0);
