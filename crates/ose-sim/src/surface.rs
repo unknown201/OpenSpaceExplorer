@@ -785,8 +785,15 @@ impl Structure {
                     }
                     let force = force + grip;
                     propulsion.environment_force_kn = propulsion.environment_force_kn + force;
+                    // a rover wheel's tyre pushes where its WheelCollider's ray meets the ground (VPP
+                    // applies it at `hit.point`), not at the tyre's foot hung out at full travel below it
+                    let pushed_at = if self.part_ids[i].starts_with("wheel_") {
+                        arm + n * compression
+                    } else {
+                        arm
+                    };
                     propulsion.environment_torque_knm =
-                        propulsion.environment_torque_knm + arm.cross(force);
+                        propulsion.environment_torque_knm + pushed_at.cross(force);
                     if force.length_squared() > 0.0 {
                         self.surface_loads.push(PartForce {
                             part: i,

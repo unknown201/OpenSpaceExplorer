@@ -2904,6 +2904,12 @@ impl Structure {
         if self.is_wheel(i) {
             // the wheel's rim: points round a sphere of its radius about its hub, hanging free
             let c = self.wheel_hub(i);
+            // a rover wheel's tyre has no collider of its own: KSP2 leaves its `col_cylinder_32` disabled, and
+            // only the WheelCollider's ray touches the ground (strike gear colliders.csv). Braked onto its
+            // nose, the truck tips on over its front wheels' rays (strike truck "-springs")
+            if self.part_ids[i].starts_with("wheel_") {
+                return Vec::new();
+            }
             let r = self.gear_defs[i].as_ref().map_or(0.0, |g| g.radius_m);
             let d = r / 3f64.sqrt();
             let mut out = Vec::with_capacity(14);

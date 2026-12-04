@@ -51,7 +51,7 @@ fn charge(u: &Universe, v: bevy_ecs::entity::Entity) -> f64 {
 }
 
 #[test]
-fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_braking() {
+fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_braking_stands_it_on_its_nose() {
     let (mut u, v, spin) = on_flat_ground();
     let speed = |u: &Universe| {
         let p = u.powered(v).unwrap();
@@ -85,9 +85,9 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
     // brakes from 14.5 m/s: KSP2's truck pitched onto its front wheels, bottomed them out, bounced and stood on
     // its nose (88°), pivoting where its tilted wheel colliders' rays met the ground, behind the tyres, until its
     // cab touched (strike truck "-springs"). Driven on to KSP2's speed, on KSP2's automatic spring, its rays, its
-    // dampers pulling and its tyres on VPP's Smooth friction curve, ours follows it to 17° in the first second
-    // and rears to 63°, stays up for 3 s, then drops back 7.5 s in (KSP2's front wheels jitter between sticking
-    // and slipping and walk it on over)
+    // dampers pulling, its tyres on VPP's Smooth friction curve and pushing at the ground, and no tyre colliders,
+    // ours stands on its nose too, at 79°, a little sooner than KSP2's (which walks on over as its front wheels
+    // jitter between sticking and slipping)
     while speed(&u) < 14.9 {
         run(&mut u, 0.1);
     }
@@ -96,17 +96,24 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
     u.set_drive(v, 0.0, 0.0, true);
     let mut dip: f64 = 0.0;
     // (the 8 s KSP2's run held them, and 2 s more for ours to settle back on its wheels)
-    for _ in 0..10 * TICKS_PER_SECOND {
+    for i in 0..10 * TICKS_PER_SECOND {
         u.step();
         let p = u.powered(v).unwrap();
         dip = dip.max(-p.facing.dot(p.r.normalized()).asin().to_degrees());
     }
     println!("nose down {dip:.1}°");
-    assert!(dip > 55.0, "it rears onto its front wheels: {dip:.1}°");
+    let nose = |u: &Universe| {
+        let p = u.powered(v).unwrap();
+        -p.facing.dot(p.r.normalized()).asin().to_degrees()
+    };
+    assert!(dip > 70.0, "it stands on its nose: {dip:.1}°");
+    assert!(nose(&u) > 60.0, "and stays there: {:.1}°", nose(&u));
     assert!(speed(&u) < 0.3, "the brakes stop it: {:.2} m/s", speed(&u));
-    u.set_drive(v, 1.0, 0.0, false);
-    run(&mut u, 2.0);
+    // KSP2's then sat on its nose at 74° through 10 s of half throttle and full steering: its front wheels
+    // cannot drive it back onto the others
+    u.set_drive(v, 0.5, 1.0, false);
+    run(&mut u, 5.0);
     let p = u.powered(v).unwrap();
     assert!(p.drive.powered > 0.5, "its motors still have charge");
-    assert!(speed(&u) > 1.0, "it drives on: {:.2} m/s", speed(&u));
+    assert!(nose(&u) > 60.0, "still on its nose: {:.1}°", nose(&u));
 }

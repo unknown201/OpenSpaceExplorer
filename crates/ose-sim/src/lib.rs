@@ -4951,8 +4951,9 @@ mod tests {
         assert!(crawl < 0.4, "{crawl} m/s 5 s on");
         // full steering at full speed spins it and rolls it over, as it does KSP2's (strike roverswerve: from
         // 8.9 m/s, 3 s of full steer and full throttle turn it about 220 degrees and lean it about 30 degrees;
-        // braking then rolls it over one rear wheel onto its probe core and dish, 130 degrees at most).
-        // Still open: ours rolls onto its side, about 70 degrees, and stays there.
+        // braking then rolls it over one rear wheel onto its probe core and dish, past 90 degrees 1.2 s on and
+        // 122-130 at most). Ours leans 35 degrees as the brakes come on and goes over more slowly, past 90 about
+        // 3 s on.
         u.set_drive(v, 1.0, 0.0, false);
         for _ in 0..(10 * TICKS_PER_SECOND) {
             u.step();
@@ -4973,14 +4974,14 @@ mod tests {
             (u.powered(v).unwrap().drive.heading_rad - h0).rem_euclid(std::f64::consts::TAU);
         assert!(turned > 2.5 && turned < 5.0, "turned right by {turned} rad");
         let lean = tilt(&u);
-        assert!(lean > 20.0 && lean < 70.0, "leaning {lean} degrees");
+        assert!(lean > 25.0 && lean < 45.0, "leaning {lean} degrees");
         u.set_drive(v, 0.0, 0.0, true);
         let mut most = 0.0f64;
         for _ in 0..(5 * TICKS_PER_SECOND) {
             u.step();
             most = most.max(tilt(&u));
         }
-        assert!(most > 60.0, "rolled to {most} degrees");
+        assert!(most > 90.0, "rolled to {most} degrees");
     }
 
     /// Stock Inquisitive Rover on level Kerbin ground driven with the KSP2 parity schedule (T16): full wheel
@@ -5073,7 +5074,12 @@ mod tests {
         }
         // the brakes come on over a second, then hold the wheels and stop it
         assert!(at(20.0).1 > 7.0, "{:?}", at(20.0));
-        assert!(at(21.5).1 < 0.3, "{:?}", at(21.5));
+        // and it rocks on its springs as KSP2's does: slowest at 21.1 s (0.05 m/s), back up to 0.39 at 21.7 s
+        // and slowest again near 23.0 s (0.03)
+        assert!(at(21.1).1 < 0.15, "{:?}", at(21.1));
+        let rocking = at(21.7).1;
+        assert!(rocking > 0.25 && rocking < 0.5, "{:?}", at(21.7));
+        assert!(at(23.0).1 < 0.2, "{:?}", at(23.0));
         // half throttle with full steering: a tight, slow turn (KSP2 1.20/1.62/2.24 m/s turning at
         // 0.70/1.05/1.41 rad/s). The turn builds up against the craft's yaw inertia; standing as built,
         // this rover turns against the inertia about its own forward axis (4.3 t·m² with KSP2's measured
