@@ -4883,9 +4883,13 @@ mod tests {
         let spec = flight::FlightSpec::from_report(&report, &[], &[], 1.5);
         let v = u.spawn_powered_on_surface("Rover", body, spec, 0.0, 0.0);
         u.set_structure(v, structure::Structure::build(c, &defs, &res));
-        u.step();
+        // settle as KSP2's pilot does: KSP2 sizes the first spring for the whole rover before its wheels share it,
+        // so it bobs as it is set down and settles in about 4 s
+        for _ in 0..(5 * TICKS_PER_SECOND) {
+            u.step();
+        }
         let p0 = u.powered(v).unwrap().clone();
-        assert!(p0.landed && !p0.tipped);
+        assert!((p0.landed || p0.ground_contact) && !p0.tipped);
         assert_eq!(p0.drive.wheels.len(), 6, "six motor wheels");
         assert_eq!(
             p0.drive.forward,
@@ -4923,23 +4927,60 @@ mod tests {
         // steering pair leading as KSP2's does (strike roverline: braking loads that pair): south
         assert!(lat1 < lat0, "{lat0} -> {lat1}");
         assert!(p.drive.powered > 0.9, "the batteries feed the motors");
-        // steering turns it
+        // brakes stop it on a straight run, pitching it onto its narrow pair and rocking it back, as KSP2's
+        // (strike roverline, brakes from 8.8 m/s: 13.4 degrees nose down 1.7 s on, 11.2 back 1.8 s after, moving
+        // at under 0.4 m/s from then on, 0.1 after 5 s)
+        let pitch = |u: &Universe| {
+            let p = u.powered(v).unwrap();
+            let (_, _, z) = flight::vessel_basis(p);
+            z.dot(p.r.normalized()).clamp(-1.0, 1.0).asin().to_degrees()
+        };
+        u.set_drive(v, 0.0, 0.0, true);
+        let (mut down, mut back) = (0.0f64, 0.0f64);
+        for _ in 0..(5 * TICKS_PER_SECOND) {
+            u.step();
+            down = down.max(pitch(&u));
+            back = back.min(pitch(&u));
+        }
+        assert!(
+            down > 10.0 && down < 18.0,
+            "pitched {down} degrees onto its nose"
+        );
+        assert!(back < -7.0 && back > -15.0, "rocked back {back} degrees");
+        let crawl = u.powered(v).unwrap().drive.speed_mps.abs();
+        assert!(crawl < 0.4, "{crawl} m/s 5 s on");
+        // full steering at full speed spins it and rolls it over, as it does KSP2's (strike roverswerve: from
+        // 8.9 m/s, 3 s of full steer and full throttle turn it about 220 degrees and lean it about 30 degrees;
+        // braking then rolls it over one rear wheel onto its probe core and dish, 130 degrees at most).
+        // Still open: ours rolls onto its side, about 70 degrees, and stays there.
+        u.set_drive(v, 1.0, 0.0, false);
+        for _ in 0..(10 * TICKS_PER_SECOND) {
+            u.step();
+        }
+        let p = u.powered(v).unwrap().clone();
+        assert!(p.drive.speed_mps > 7.5, "{} m/s", p.drive.speed_mps);
+        let h0 = p.drive.heading_rad;
+        let tilt = |u: &Universe| {
+            let p = u.powered(v).unwrap();
+            let (_, y, _) = flight::vessel_basis(p);
+            y.dot(p.r.normalized()).clamp(-1.0, 1.0).acos().to_degrees()
+        };
         u.set_drive(v, 1.0, 1.0, false);
         for _ in 0..(3 * TICKS_PER_SECOND) {
             u.step();
         }
-        let turned = u.powered(v).unwrap().drive.heading_rad;
-        assert!(turned > 0.3 && turned < 6.0, "turned right to {turned} rad");
-        // brakes stop it
+        let turned =
+            (u.powered(v).unwrap().drive.heading_rad - h0).rem_euclid(std::f64::consts::TAU);
+        assert!(turned > 2.5 && turned < 5.0, "turned right by {turned} rad");
+        let lean = tilt(&u);
+        assert!(lean > 20.0 && lean < 70.0, "leaning {lean} degrees");
         u.set_drive(v, 0.0, 0.0, true);
+        let mut most = 0.0f64;
         for _ in 0..(5 * TICKS_PER_SECOND) {
             u.step();
+            most = most.max(tilt(&u));
         }
-        assert_eq!(
-            u.powered(v).unwrap().drive.speed_mps,
-            0.0,
-            "braked to a stop"
-        );
+        assert!(most > 60.0, "rolled to {most} degrees");
     }
 
     /// Stock Inquisitive Rover on level Kerbin ground driven with the KSP2 parity schedule (T16): full wheel

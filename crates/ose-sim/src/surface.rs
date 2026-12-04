@@ -692,8 +692,11 @@ impl Structure {
                                 along / gear.suspension_m.max(1e-6),
                                 mass.mass_t,
                                 gravity / ose_data::G0,
-                                // (last step's; a craft just set down on all its gear)
-                                if grounded > 0 { grounded } else { gear_count },
+                                // (last step's; SuspensionLoadBalancer shares the craft by one when no
+                                // wheel was on the ground: a craft just set down sizes its first spring
+                                // for all of it, which sets its spring tweak and leaves the damper there,
+                                // 5 on the Inquisitive Rover's wheels all through strike roverline)
+                                grounded.max(1),
                                 dt,
                             );
                             k * along * cos - d * speed
