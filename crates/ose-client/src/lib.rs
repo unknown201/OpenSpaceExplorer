@@ -17522,6 +17522,35 @@ impl App {
                 if let Some(body) = scene.bodies.get(p.body as usize) {
                     let mine = scene::orbit_from(body.mu, &p.orbit);
                     let theirs = scene::orbit_from(body.mu, &t.orbit);
+                    // KSP2's intersect markers (`OrbitTargeter.UpdateIntersectNodes`): where the orbits pass
+                    // closest, on my next pass, with the separation then, and where the target is at that time
+                    for (k, nu) in scene::orbit_intersects(&mine, &theirs)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let dt = mine.time_to_true_anomaly(nu, ut);
+                        let when = ut + dt;
+                        if !(dt.is_finite() && dt >= 0.0 && when <= p.end_ut) {
+                            continue;
+                        }
+                        let here = mine.state_at_true_anomaly(nu).0;
+                        let there = theirs.position_at(when);
+                        events.push((
+                            to_km(positions[p.body as usize] + here),
+                            format!(
+                                "Intersect {} {} {}",
+                                k + 1,
+                                hud::fmt_dist((here - there).length()),
+                                hud::fmt_dt(dt)
+                            ),
+                            when,
+                        ));
+                        events.push((
+                            to_km(positions[p.body as usize] + there),
+                            format!("Target @ Intersect {}", k + 1),
+                            when,
+                        ));
+                    }
                     for (nu, label, inc) in scene::relative_nodes(&mine, &theirs) {
                         let dt = mine.time_to_true_anomaly(nu, ut);
                         let when = ut + dt;
@@ -17537,7 +17566,7 @@ impl App {
                 }
             }
         }
-        for k in 0..8 {
+        for k in 0..12 {
             let id = format!("map-ev-{k}");
             let el = match self.doc.get_element_by_id(&id) {
                 Some(e) => e,

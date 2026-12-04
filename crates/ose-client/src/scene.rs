@@ -114,6 +114,71 @@ pub fn relative_nodes(mine: &Orbit, theirs: &Orbit) -> Vec<(f64, &'static str, f
         .collect()
 }
 
+/// Where two orbits around one body pass closest to each other (KSP2's `OrbitTargeter` intersects, from
+/// `FindClosestPoints`): the true anomalies on `mine` of up to two local minima of the distance between the
+/// curves, closest first. Only for two ellipses whose height ranges come within 10 km of each other
+/// (`PeApIntersects(target, 10000)`).
+pub fn orbit_intersects(mine: &Orbit, theirs: &Orbit) -> Vec<f64> {
+    const N: usize = 180;
+    let (e1, e2) = (mine.elements.eccentricity, theirs.elements.eccentricity);
+    if !(e1 < 1.0 && e2 < 1.0)
+        || mine.periapsis() > theirs.apoapsis() + 10_000.0
+        || theirs.periapsis() > mine.apoapsis() + 10_000.0
+    {
+        return Vec::new();
+    }
+    let tau = std::f64::consts::TAU;
+    let pos = |o: &Orbit, nu: f64| o.state_at_true_anomaly(nu).0;
+    let theirs_pts: Vec<DVec3> = (0..N)
+        .map(|j| pos(theirs, tau * j as f64 / N as f64))
+        .collect();
+    // the distance from a point on my orbit to the nearest point of theirs, refined about the nearest sample
+    let gap = |nu: f64| {
+        let p = pos(mine, nu);
+        let (mut best, mut at) = (f64::INFINITY, 0usize);
+        for (j, q) in theirs_pts.iter().enumerate() {
+            let d = (p - *q).length();
+            if d < best {
+                best = d;
+                at = j;
+            }
+        }
+        let step = tau / N as f64;
+        let (mut lo, mut hi) = (at as f64 * step - step, at as f64 * step + step);
+        for _ in 0..30 {
+            let (a, b) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+            if (p - pos(theirs, a)).length() < (p - pos(theirs, b)).length() {
+                hi = b;
+            } else {
+                lo = a;
+            }
+        }
+        (p - pos(theirs, 0.5 * (lo + hi))).length().min(best)
+    };
+    let step = tau / N as f64;
+    let samples: Vec<f64> = (0..N).map(|i| gap(i as f64 * step)).collect();
+    let mut minima: Vec<(f64, f64)> = Vec::new();
+    for i in 0..N {
+        let (prev, next) = (samples[(i + N - 1) % N], samples[(i + 1) % N]);
+        if samples[i] <= prev && samples[i] < next {
+            // golden-section on my anomaly about the sample
+            let (mut lo, mut hi) = ((i as f64 - 1.0) * step, (i as f64 + 1.0) * step);
+            for _ in 0..30 {
+                let (a, b) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+                if gap(a) < gap(b) {
+                    hi = b;
+                } else {
+                    lo = a;
+                }
+            }
+            let nu = 0.5 * (lo + hi);
+            minima.push((gap(nu), nu.rem_euclid(tau)));
+        }
+    }
+    minima.sort_by(|a, b| a.0.total_cmp(&b.0));
+    minima.into_iter().take(2).map(|m| m.1).collect()
+}
+
 impl Scene {
     pub fn new(bodies: Vec<BodyInfo>) -> Scene {
         let orbits = bodies
@@ -582,6 +647,39 @@ pub fn craft_covers(doc: Option<&ose_data::craft::Craft>, flown: &ose_data::craf
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn intersects_are_where_the_orbits_come_closest() {
+        let orbit = |a: f64, e: f64, inc: f64, argpe: f64| {
+            Orbit::from_elements(
+                3.5316e12,
+                Elements {
+                    semi_major_axis: a,
+                    eccentricity: e,
+                    inclination_deg: inc,
+                    longitude_of_ascending_node_deg: 0.0,
+                    argument_of_periapsis_deg: argpe,
+                    mean_anomaly_at_epoch: 0.0,
+                    epoch: 0.0,
+                },
+            )
+        };
+        // a circle at 700 km and an ellipse from 650 to 900 km in one plane cross twice
+        let circle = orbit(700_000.0, 0.0, 0.0, 0.0);
+        let ellipse = orbit(775_000.0, 125_000.0 / 775_000.0, 0.0, 40.0);
+        let x = orbit_intersects(&ellipse, &circle);
+        assert_eq!(x.len(), 2);
+        for nu in x {
+            let r = ellipse.state_at_true_anomaly(nu).0.length();
+            assert!((r - 700_000.0).abs() < 50.0, "crossing at {r}");
+        }
+        // orbits 500 km apart in height never meet
+        assert!(orbit_intersects(
+            &orbit(700_000.0, 0.0, 0.0, 0.0),
+            &orbit(1_300_000.0, 0.0, 0.0, 0.0)
+        )
+        .is_empty());
+    }
+
     #[test]
     fn nodes_lie_where_the_orbit_crosses_the_targets_plane() {
         let orbit = |inc: f64, lan: f64| {
