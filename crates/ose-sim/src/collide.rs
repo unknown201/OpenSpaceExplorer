@@ -14,7 +14,7 @@ use rapier3d_f64::parry::shape::{Capsule, ConvexPolyhedron, Cuboid, Shape};
 
 use crate::{bodies, flight, structure, Universe};
 
-/// A part's model for contacts up close: the convex hull of its meshes in its own frame (Z mirrored, as the
+/// A part's model for contacts up close: the convex hull of its colliders in its own frame (Z mirrored, as the
 /// vessel frame is), and the part's turn in the vessel frame.
 #[derive(Clone)]
 pub struct ModelHull {
@@ -22,8 +22,10 @@ pub struct ModelHull {
     pub turn: Rotation,
 }
 
-/// Every part's model hull, from `assets/own/collision-hulls.json` (`tools/export_collision_hulls.py`: the
-/// hull of each part's exported meshes, Unity part frame). Parts missing there keep their boxes.
+/// Every part's model hull, from `assets/own/collision-hulls.json` (Unity part frame): the hull of the part
+/// prefab's own solid colliders (`tools/export_part_colliders.py`, as KSP2's parts touch the ground and each
+/// other), or of its render meshes for a part without any (`tools/export_collision_hulls.py`). Parts missing
+/// there keep their boxes.
 fn model_hulls() -> &'static HashMap<String, Arc<ConvexPolyhedron>> {
     static HULLS: OnceLock<HashMap<String, Arc<ConvexPolyhedron>>> = OnceLock::new();
     HULLS.get_or_init(|| {
@@ -1431,8 +1433,10 @@ mod tests {
         assert!(at(1.1).is_none(), "the cones do not touch at 1.1 m");
         let (depth, n, _) = at(0.8).expect("they touch at 0.8 m");
         assert!(depth > 0.0 && depth < 0.3, "{depth}");
-        // the normal pushes the lower pod (a) away from the upper one: down and to the side
-        assert!(n.x < 0.0 && n.y < 0.0, "{n:?}");
+        // the normal pushes the lower pod (a) away from the upper one: down, as the upper pod's flat base sits
+        // over the lower pod's flat top (KSP2's pod collider is a plain frustum, 0.27 m across the top) and
+        // that is the shallowest way out
+        assert!(n.x <= 0.0 && n.y < -0.9, "{n:?}");
     }
 
     #[test]
