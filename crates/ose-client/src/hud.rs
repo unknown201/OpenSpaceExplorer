@@ -1948,7 +1948,8 @@ pub struct FlightWatch {
     pub control: bool,
     pub body: u16,
     pub situation: Option<ose_net::FlightSituation>,
-    pub charge_low: bool,
+    /// It holds electric charge and every unit is spent (`VesselOutOfElectricityMessage`).
+    pub charge_out: bool,
     /// The burning stage's propellant is gone; the whole vessel's is gone.
     pub stage_dry: bool,
     pub vessel_dry: bool,
@@ -1975,12 +1976,13 @@ pub fn propellant_left(list: &[(String, f64, f64)]) -> Option<f64> {
     (!props.is_empty()).then(|| props.iter().map(|r| r.1).sum())
 }
 
-/// The original's `NotificationEvents` the client can tell from two readouts of the same vessel: lost and
-/// regained signal, lost control, out of charge, a new sphere of influence, reaching orbit, landing,
-/// splashing down and crashing. Returns (text, tier) for each.
+/// The original's `NotificationEvents` the client can tell from two readouts of the same vessel: lost
+/// signal, lost control, out of charge, a new sphere of influence, reaching orbit, landing, splashing down
+/// and crashing, in KSP2's words (an alert's title, then its line). Returns (text, tier) for each.
 pub fn flight_events(
     before: &FlightWatch,
     now: &FlightWatch,
+    vessel_name: &str,
     body_name: &str,
 ) -> Vec<(String, &'static str)> {
     use ose_net::FlightSituation as S;
@@ -1988,19 +1990,32 @@ pub fn flight_events(
     if before.vessel != now.vessel {
         return out;
     }
+    // `VesselLeftCommunicationRangeMessage`; KSP2 says nothing when the signal comes back
     if before.comm && !now.comm {
-        out.push(("Lost connection to the KSC".to_string(), "alert"));
-    } else if !before.comm && now.comm {
-        out.push(("Connection to the KSC restored".to_string(), "passive"));
-    }
-    if before.control && !now.control {
         out.push((
-            "No control: the probe has no charge or signal".to_string(),
+            "CommNet Issue: Your vessel is out of communication range".to_string(),
             "alert",
         ));
     }
-    if !before.charge_low && now.charge_low {
-        out.push(("Electric charge is running out".to_string(), "alert"));
+    // `VesselLostControlMessage` with its `CommandControlState` description
+    if before.control && !now.control {
+        let why = if !now.comm {
+            "No CommNet Connection"
+        } else if now.charge_out {
+            "Unpowered"
+        } else {
+            "Not Enough Crew"
+        };
+        out.push((
+            format!("Vessel Lost Control! Vessel {vessel_name}, lost control due to {why}."),
+            "alert",
+        ));
+    }
+    if !before.charge_out && now.charge_out {
+        out.push((
+            format!("Electric Depleted: Vessel {vessel_name}, is out of EC."),
+            "alert",
+        ));
     }
     if before.body != now.body {
         out.push((
@@ -2019,12 +2034,15 @@ pub fn flight_events(
     }
     if !before.ablator_out && now.ablator_out {
         out.push((
-            "Ablator depleted! The heat shield will be damaged".to_string(),
+            format!("Ablator Depleted! Vessel {vessel_name} will be damaged!"),
             "alert",
         ));
     }
     if !before.recoverable && now.recoverable {
-        out.push(("Vessel recoverable".to_string(), "passive"));
+        out.push((
+            "Vessel Recoverable! Active vessel is recoverable!".to_string(),
+            "alert",
+        ));
     }
     if before.transferring && !now.transferring {
         out.push(("Transfer Completed".to_string(), "passive"));
@@ -3033,24 +3051,38 @@ mod tests {
             situation: Some(S::Orbit),
             ..a.clone()
         };
-        let ev = flight_events(&a, &b, "Kerbin");
+        let ev = flight_events(&a, &b, "K1", "Kerbin");
+        assert!(ev.iter().any(|(t, k)| t
+            == "CommNet Issue: Your vessel is out of communication range"
+            && *k == "alert"));
+        // Losing control says why, as KSP2's `CommandControlState` descriptions do.
+        let dark = FlightWatch {
+            control: false,
+            charge_out: true,
+            ..a.clone()
+        };
+        let ev = flight_events(&a, &dark, "K1", "Kerbin");
         assert!(ev
             .iter()
-            .any(|(t, k)| t == "Lost connection to the KSC" && *k == "alert"));
+            .any(|(t, _)| t == "Vessel Lost Control! Vessel K1, lost control due to Unpowered."));
+        assert!(ev
+            .iter()
+            .any(|(t, _)| t == "Electric Depleted: Vessel K1, is out of EC."));
+        let ev = flight_events(&a, &b, "K1", "Kerbin");
         assert!(ev.iter().any(|(t, _)| t == "Stable orbit around Kerbin"));
         // Fuel: the stage running dry, then the whole vessel.
         let dry = FlightWatch {
             stage_dry: true,
             ..a.clone()
         };
-        assert!(flight_events(&a, &dry, "Kerbin")
+        assert!(flight_events(&a, &dry, "K1", "Kerbin")
             .iter()
             .any(|(t, _)| t.starts_with("Stage partially out of fuel")));
         let empty = FlightWatch {
             vessel_dry: true,
             ..dry.clone()
         };
-        let ev = flight_events(&dry, &empty, "Kerbin");
+        let ev = flight_events(&dry, &empty, "K1", "Kerbin");
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].0, "Completely out of fuel");
         assert_eq!(
@@ -3069,7 +3101,7 @@ mod tests {
             vessel: 2,
             ..b.clone()
         };
-        assert!(flight_events(&a, &c, "Kerbin").is_empty());
+        assert!(flight_events(&a, &c, "K1", "Kerbin").is_empty());
     }
 
     fn sample(ut: f64, altitude_m: f64, speed_mps: f64, landed: bool) -> RecordSample<'static> {
