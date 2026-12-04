@@ -176,14 +176,32 @@ pub fn fairing_shells(bottom: f64, top: f64, radius: f64) -> Vec<(&'static str, 
 /// The pose of an animated Kerbal model playing one of its clips (idle, walk, run, air), or of a planted flag
 /// in the wind, looping in page
 /// time; `None` for any other model.
-/// The clip a Kerbal model exported before the full EVA set plays in place of a missing one.
+/// The clip a Kerbal model exported before the full EVA set plays in place of a missing one: a low or high
+/// gravity variant its normal clip, the jetpack's flying poses its float, and so on down to the idle.
 fn kerbal_anim_fallback(clip: &str) -> &'static str {
+    if let Some(base) = crate::kerbal_anim::gravity_base(clip) {
+        return base;
+    }
     match clip {
         "walk_l" | "walk_r" => "walk",
         // treading water and the stroke: the floating pose until the swim clips are exported
-        "jump_start" | "swim" | "swim_idle" => "air",
+        "jump_start" | "swim" | "swim_idle" | "air_jp" | "jetpack_open_air"
+        | "jetpack_close_air" => "air",
+        "fly_f" | "fly_b" | "fly_l" | "fly_r" | "fly_u" | "fly_d" => "air_jp",
         _ => "idle",
     }
+}
+
+/// The clip of a Kerbal model that plays for `clip`: itself, or the nearest one the model has.
+fn kerbal_anim_resolve(clip: &str, has: impl Fn(&str) -> bool) -> Option<(&str, bool)> {
+    let mut name = clip;
+    for hop in 0..4 {
+        if has(name) {
+            return Some((name, hop == 0));
+        }
+        name = kerbal_anim_fallback(name);
+    }
+    None
 }
 
 fn kerbal_sample(
@@ -793,6 +811,8 @@ pub struct FlightInput<'a> {
     pub star_pos: DVec3,
     pub body_id: &'a str,
     pub body_radius: f64,
+    /// The body's gravitational parameter, m^3/s^2 (the EVA animator's fGravity).
+    pub body_mu: f64,
     pub atmosphere_m: f64,
     /// The body's sphere of influence radius, m (infinite for the star).
     pub soi_m: f64,
@@ -2880,6 +2900,11 @@ impl FlightView {
                 let falling = !landed && !on_ladder && !boarding;
                 let now_s = inp.now_ms / 1000.0;
                 let fb = if self.walk_speed > 0.2 { 1.0 } else { 0.0 };
+                // the jetpack's push in the Kerbal's own frame (x its left, y up, z ahead)
+                let push = flight
+                    .filter(|f| f.rcs)
+                    .map(|f| rot.inverse() * dir_to_model(r, g(f.rcs_translate), spin, inp.ut))
+                    .unwrap_or(DVec3::ZERO);
                 let anim_in = crate::kerbal_anim::Inputs {
                     move_fb: fb,
                     move_lr: 0.0,
@@ -2900,6 +2925,10 @@ impl FlightView {
                         .get()
                         .is_some_and(|t| inp.now_ms - t < 500.0),
                     swimming,
+                    // fGravity: the gravity where the Kerbal is over 9.80665
+                    gravity: (inp.body_mu / r.length().max(1.0).powi(2) / 9.80665) as f32,
+                    jetpack: flight.is_some_and(|f| f.rcs),
+                    fly: [-push.x as f32, push.y as f32, push.z as f32],
                 };
                 self.kerbal_was_landed = landed;
                 let machine = self
@@ -2922,11 +2951,11 @@ impl FlightView {
                         })
                         .unwrap_or_default()
                 };
+                // a clip the model lacks lasts as long as the one that plays for it
                 let dur = |clip: &str| -> f32 {
-                    lengths
-                        .iter()
-                        .find(|(n, _)| n == clip)
-                        .map(|c| c.1)
+                    let length = |n: &str| lengths.iter().find(|(c, _)| c == n).map(|c| c.1);
+                    kerbal_anim_resolve(clip, |n| length(n).is_some())
+                        .and_then(|(n, _)| length(n))
                         .unwrap_or(1.0)
                 };
                 machine.update(now_s, &anim_in, &dur);
@@ -3014,10 +3043,8 @@ impl FlightView {
                                 let find =
                                     |n: &str| model.rig.clips.iter().position(|c| c.name == n);
                                 // a model exported before the clip was: the nearest one it has
-                                let (i, looping) = match find(clip) {
-                                    Some(i) => (i, looping),
-                                    None => (find(kerbal_anim_fallback(clip))?, true),
-                                };
+                                let (name, own) = kerbal_anim_resolve(clip, |n| find(n).is_some())?;
+                                let (i, looping) = (find(name)?, looping || !own);
                                 Some((
                                     crate::animation::ClipSample {
                                         clip: i,

@@ -131,6 +131,11 @@ pub struct PartControl {
     pub wheel_traction: Option<f64>,
     /// Brake strength as a fraction of the brakes' torque (`Data_WheelBrakes.BrakeTweakable`, 0 to 2).
     pub wheel_brake: f64,
+    /// Wheel suspension (`Data_WheelSuspension`) with `autoSpringDamper` off: the spring and damper
+    /// tweakables it keeps (`springTweakable`, `damperTweakable`); `None`, on: the spring sizes them itself.
+    /// (KSP2's stock Crater Crusher is saved with them off at 0.50.)
+    #[serde(default)]
+    pub wheel_suspension_manual: Option<(f64, f64)>,
 }
 impl Default for PartControl {
     fn default() -> Self {
@@ -161,6 +166,7 @@ impl Default for PartControl {
             wheel_auto_torque: true,
             wheel_traction: None,
             wheel_brake: 1.,
+            wheel_suspension_manual: None,
         }
     }
 }
@@ -184,6 +190,12 @@ impl PartControl {
             && self
                 .wheel_traction
                 .is_none_or(|t| t.is_finite() && (0.0..=5.0).contains(&t))
+            && self.wheel_suspension_manual.is_none_or(|(k, d)| {
+                k.is_finite()
+                    && d.is_finite()
+                    && (0.0..=10.0).contains(&k)
+                    && (0.0..=10.0).contains(&d)
+            })
     }
 }
 

@@ -31,7 +31,8 @@ CLIPS = {
     "walk": ["kerbal_jp_walk_f", "kerbal_walk_f"],
     "walk_back": ["kerbal_jp_walk_b", "kerbal_walk_b"],
     "run": ["kerbal_jp_run", "kerbal_run"],
-    "air": ["kerbal_jp_suspended_idle", "kerbal_suspended_idle"],
+    # ZERO_G with the jetpack off (fEVAOn 0)
+    "air": ["kerbal_suspended_idle", "kerbal_jp_suspended_idle"],
     # On a ladder (climbing up, down, hanging still); boarding plays the climb up.
     "ladder_up": ["kerbal_ladder_up"],
     "ladder_down": ["kerbal_ladder_down"],
@@ -43,12 +44,39 @@ CLIPS = {
     "jump_start": ["kerbal_jp_jump_still_start", "kerbal_jump_still_start"],
     "jump_end": ["kerbal_jp_jump_still_end", "kerbal_jump_still_end"],
     "flag_plant": ["kerbal_flag_plant"],
+    # Off the ground with the jetpack switched on (fEVAOn): hands on its controls, leaning the way it flies
+    # (ZERO_G's fMoveDU / fMoveLR / fMoveBF blend); "air" above is the jetpack-off float.
+    "air_jp": ["kerbal_jp_suspended_idle"],
+    "fly_f": ["kerbal_jp_fly_f"],
+    "fly_b": ["kerbal_jp_fly_b"],
+    "fly_l": ["kerbal_jp_fly_l"],
+    "fly_r": ["kerbal_jp_fly_r"],
+    "fly_u": ["kerbal_jp_fly_u"],
+    "fly_d": ["kerbal_jp_fly_d"],
+    # Switching the jetpack on and off (JP_OPEN / JP_CLOSE, and their _SUSPENDED states in the air).
+    "jetpack_open": ["kerbal_jetpack_open"],
+    "jetpack_close": ["kerbal_jetpack_close"],
+    "jetpack_open_air": ["kerbal_suspended_jetpack_open"],
+    "jetpack_close_air": ["kerbal_suspended_jetpack_close"],
 }
+# The animator blends IDLES, MOVEMENT, JUMP_START and JUMP_END by fGravity (the local gravity over 9.80665):
+# "_log" clips at 0.5 and below (the Mun, Minmus), the clips above at 1, "_hig" at 1.5 and above.
+for _g in ("log", "hig"):
+    CLIPS.update({
+        f"idle_{_g}": [f"kerbal_jp_idle_{_g}"],
+        f"walk_{_g}": [f"kerbal_jp_walk_{_g}_f", f"kerbal_walk_{_g}_f"],
+        f"walk_back_{_g}": [f"kerbal_jp_walk_{_g}_b", f"kerbal_walk_{_g}_b"],
+        f"walk_l_{_g}": [f"kerbal_jp_walk_{_g}_l", f"kerbal_walk_{_g}_l"],
+        f"walk_r_{_g}": [f"kerbal_jp_walk_{_g}_r", f"kerbal_walk_{_g}_r"],
+        f"run_{_g}": [f"kerbal_run_{_g}"],
+        f"jump_start_{_g}": [f"kerbal_jp_jump_{_g}_still_start", f"kerbal_jump_{_g}_still_start"],
+        f"jump_end_{_g}": [f"kerbal_jp_jump_{_g}_still_end", f"kerbal_jump_{_g}_still_end"],
+    })
 # Swimming (SwimKerbalCharacterStateHandler): treading water and the forward stroke. Their clip names were not
 # in the dumped set, so they are found by name: the client floats in "air" until an export has them.
 SWIM_CLIPS = {
     "swim_idle": lambda n: "swim" in n and "idle" in n,
-    "swim": lambda n: "swim" in n and any(k in n for k in ("_f", "fwd", "forward", "front")),
+    "swim": lambda n: "swim_f" in n,
 }
 VARIANTS = {"m": ("head_m_01", "eyes_m_01"), "f": ("head_f_01", "eyes_f_01")}
 
