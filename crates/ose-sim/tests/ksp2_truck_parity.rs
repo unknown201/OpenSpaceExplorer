@@ -77,21 +77,25 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_braking_stands_it_on_its_
     // its 3.5/s rate. Ours drew 3.5 times that and ran flat in 15 s.
     println!("full drive used {used:.1} units (KSP2 92.9), speeds {speeds:.2?}");
     assert!((used - 92.9).abs() < 0.1 * 92.9, "used {used:.1}");
-    // KSP2's speed 2, 4, 7, 10 and 15 s into the drive, less what Runway_1 gave it: driven east it runs downhill,
-    // 0.47° (the trace's vertical speed held at -0.0082 of its speed), 0.080 m/s² of gravity along it. Its tyres
-    // pushed as ours do (VPP's 1.50 kN a wheel at 5.6 m/s, ours 1.53 at 5.3; 1.43 at 14.1, ours 1.45 at 13.9),
-    // and with the slope taken out KSP2's truck gains speed as ours does on flat ground (strike truck, with vpp_*
-    // columns, 2026-12-04)
-    const RUNWAY_SLOPE_MPS2: f64 = 9.81 * 0.0082;
+    // KSP2's speed gained from 1 s into the drive to 2, 4, 7, 10 and 15 s, less what Runway_1 gave it: driven east
+    // it runs downhill, 0.47° (the trace's vertical speed held at -0.0082 of its speed), 0.080 m/s² of gravity
+    // along it, of which its eight wheels' spin (VPP 0.5 m r², 0.106 t·m² each at 0.84 m) take back
+    // n I / (M r² + n I) = 8.6%: it gained 0.0735 m/s² more than on the flat. On the flat VPP's tyres push as ours
+    // do (KSP2's 1.515 kN a wheel at 5.6 m/s is 1.526 without the slope's spin-up; ours 1.52 at 5.3-6.3, at
+    // KSP2's 12.695 t), and its truck gains speed as ours does (strike truck with vpp_* columns and spin.csv,
+    // 2026-12-04). From the first second on: the drive's start, a tick or two apart, is not compared.
+    const RUNWAY_SLOPE_MPS2: f64 = 9.81 * 0.0082 * 0.914;
+    let ksp2_at_1s = 0.975;
     for ((ours, ksp2), secs) in speeds[1..]
         .iter()
         .zip([2.31, 4.58, 7.60, 10.51, 14.96])
         .zip([2.0, 4.0, 7.0, 10.0, 15.0])
     {
-        let flat = ksp2 - RUNWAY_SLOPE_MPS2 * secs;
+        let flat = ksp2 - ksp2_at_1s - RUNWAY_SLOPE_MPS2 * (secs - 1.0);
+        let gained = ours - speeds[0];
         assert!(
-            (ours - flat).abs() < 0.03 * flat,
-            "{ours:.2} m/s vs {flat:.2}"
+            (gained - flat).abs() < 0.03 * flat,
+            "gained {gained:.2} m/s vs {flat:.2}"
         );
     }
     // brakes from 14.5 m/s: KSP2's truck pitched onto its front wheels, bottomed them out, bounced and stood on
@@ -128,4 +132,17 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_braking_stands_it_on_its_
     let p = u.powered(v).unwrap();
     assert!(p.drive.powered > 0.5, "its motors still have charge");
     assert!(nose(&u) > 60.0, "still on its nose: {:.1}°", nose(&u));
+}
+
+#[test]
+fn the_truck_launches_with_ksp2s_one_kerbal_and_weighs_what_ksp2s_did() {
+    // KSP2's truck on Runway_1 (reference\ksp2-strike-truck bodies.csv): 12.695 t, its dry and stored mass
+    // without the physicsless parts (RCS blocks, struts, antennas) and one 0.095 t Kerbal. KSP2's launch
+    // seats only the first command part's minimum crew; ours filled all three seats (12.885 t).
+    let (u, v, _) = on_flat_ground();
+    let crew = u.crew(v);
+    assert_eq!(crew.len(), 1, "{crew:?}");
+    let mass = u.structure(v).unwrap().flight_mass_t();
+    println!("truck {mass:.4} t (KSP2 12.695)");
+    assert!((mass - 12.695).abs() < 0.002, "{mass}");
 }

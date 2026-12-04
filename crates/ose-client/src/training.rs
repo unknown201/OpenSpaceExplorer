@@ -161,9 +161,15 @@ pub fn render_info(k: Option<&KerbalInfo>, vessel_name: &dyn Fn(u64) -> Option<S
     )
 }
 
-/// The crew for `seats` seats: keep the current picks that are still free (or already in this crew), then
-/// fill empty seats from the available roster in order, the way the server fills them for `crew: None`.
-pub fn fill_crew(current: &[String], seats: usize, kerbals: &[KerbalInfo]) -> Vec<String> {
+/// The crew for `seats` seats: keep the current picks that are still free (or already in this crew). With
+/// no picks, seat `auto` (KSP2's launch fill: one Kerbal in the first command part, none when that is a
+/// probe core) gets the first available Kerbal of the roster, the way the server fills it for `crew: None`.
+pub fn fill_crew(
+    current: &[String],
+    seats: usize,
+    auto: Option<usize>,
+    kerbals: &[KerbalInfo],
+) -> Vec<String> {
     let free = |n: &str| {
         kerbals
             .iter()
@@ -189,11 +195,8 @@ pub fn fill_crew(current: &[String], seats: usize, kerbals: &[KerbalInfo]) -> Ve
         let mut pool = sorted(kerbals)
             .into_iter()
             .filter(|k| k.status == KerbalStatus::Available && !taken.contains(&k.name));
-        for seat in crew.iter_mut().filter(|s| s.is_empty()) {
-            match pool.next() {
-                Some(k) => *seat = k.name.clone(),
-                None => break,
-            }
+        if let (Some(seat), Some(k)) = (auto.and_then(|i| crew.get_mut(i)), pool.next()) {
+            *seat = k.name.clone();
         }
     }
     crew
@@ -257,11 +260,13 @@ mod tests {
             kerbal("Val", KerbalStatus::Assigned { vessel: 3 }, true),
             kerbal("Bob", KerbalStatus::Available, false),
         ];
-        assert_eq!(fill_crew(&[], 2, &roster), vec!["Jeb", "Bill"]);
+        // nobody chosen: one Kerbal in the first command part's seat, as KSP2 launches it
+        assert_eq!(fill_crew(&[], 3, Some(1), &roster), vec!["", "Jeb", ""]);
+        assert_eq!(fill_crew(&[], 2, None, &roster), vec!["", ""]);
         // A pick stays; an empty seat chosen on purpose stays empty; a flying Kerbal is dropped.
         let picks = vec!["Bob".to_string(), String::new(), "Val".to_string()];
-        assert_eq!(fill_crew(&picks, 3, &roster), vec!["Bob", "", ""]);
-        let html = render_crew(&fill_crew(&[], 1, &roster), &roster);
+        assert_eq!(fill_crew(&picks, 3, Some(0), &roster), vec!["Bob", "", ""]);
+        let html = render_crew(&fill_crew(&[], 1, Some(0), &roster), &roster);
         assert!(html.contains("Jeb") && !html.contains("Val"));
         let list = render_list(&roster, Some("Val"), &|_| Some("Kerbal K1".into()));
         assert!(list.contains("Aboard Kerbal K1") && list.contains("selected"));

@@ -6158,9 +6158,10 @@ fn install_input(app: &Shared) -> Result<(), JsValue> {
                         hud::push(
                             &app.doc,
                             if app.lin_mode {
-                                "Docking mode: W/A/S/D and Shift/Ctrl translate (RCS on)"
+                                // `NotificationEvents.FlightControlsDockingMessage` / `...NormalMessage`
+                                "Flight Controls now in Docking Mode"
                             } else {
-                                "Normal controls"
+                                "Flight Controls now in Normal Mode"
                             },
                             "passive",
                         );
@@ -6197,7 +6198,12 @@ fn install_input(app: &Shared) -> Result<(), JsValue> {
                     app.show_sound_toggle();
                     hud::push(
                         &app.doc,
-                        if muted { "Sound off" } else { "Sound on" },
+                        // `Application/Flow/MuteSound` / `UnmuteSound`
+                        if muted {
+                            "Sound Muted"
+                        } else {
+                            "Sound Unmuted"
+                        },
                         "passive",
                     );
                 }
@@ -6216,7 +6222,7 @@ fn install_input(app: &Shared) -> Result<(), JsValue> {
                     app.audio.set_volumes(level, sfx);
                     hud::push(
                         &app.doc,
-                        if on { "Music off" } else { "Music on" },
+                        if on { "Music Muted" } else { "Music Unmuted" },
                         "passive",
                     );
                 }
@@ -11011,7 +11017,30 @@ impl App {
         } else {
             &[]
         };
-        training::fill_crew(picks, self.craft_seats(id), &self.roster)
+        training::fill_crew(
+            picks,
+            self.craft_seats(id),
+            self.craft_auto_seat(id),
+            &self.roster,
+        )
+    }
+
+    /// The seat KSP2's launch fills when nobody chose a crew (`VesselComponent.AutoPopulateCrewPartIfNeeded`,
+    /// as the server's `crew_vessel`): the first seat of the craft's first command part, when that part has
+    /// seats (a probe core first means nobody).
+    fn craft_auto_seat(&self, id: u64) -> Option<usize> {
+        let doc = self.craft_docs.get(&id)?;
+        let mut seat = 0;
+        for p in &doc.parts {
+            let Some(cp) = self.catalog.get(&p.part_id) else {
+                continue;
+            };
+            if cp.modules.iter().any(|m| m == "Command") {
+                return (cp.crew_capacity > 0).then_some(seat);
+            }
+            seat += cp.crew_capacity as usize;
+        }
+        None
     }
 
     fn render_crafts(&self) {
@@ -14332,7 +14361,7 @@ impl App {
             control: f.has_control,
             body: v.reference_body,
             situation: Some(f.situation),
-            charge_low: f.electric_capacity > 0.0 && f.electric_charge < f.electric_capacity * 0.05,
+            charge_out: f.electric_capacity > 0.0 && f.electric_charge < 1e-3,
             stage_dry: hud::propellant_left(&f.stage_resources).is_some_and(|x| x < 1e-3),
             vessel_dry: hud::propellant_left(&f.resources).is_some_and(|x| x < 1e-3),
             ablator_out: f
@@ -14356,7 +14385,7 @@ impl App {
         let before = self.flight_watch.replace(Some(watch.clone()));
         if let Some(before) = before {
             let name = body.map(|b| b.id.as_str()).unwrap_or("the body");
-            for (text, tier) in hud::flight_events(&before, &watch, name) {
+            for (text, tier) in hud::flight_events(&before, &watch, &v.name, name) {
                 hud::push(&self.doc, &text, tier);
             }
         }
@@ -14396,8 +14425,12 @@ impl App {
                     if let Some(b) = scene.bodies.get(o.reference_body as usize) {
                         hud::push(
                             &self.doc,
-                            &format!("Inactive vessel: {} entered {}'s SOI", o.name, b.id),
-                            "passive",
+                            // `InactiveVesselEnteredSOIMessage`, an alert with its title
+                            &format!(
+                                "SOI Entered Event: Inactive vessel: {} entered {}'s SOI!",
+                                o.name, b.id
+                            ),
+                            "alert",
                         );
                     }
                 }
