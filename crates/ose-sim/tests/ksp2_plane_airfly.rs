@@ -11,10 +11,10 @@ type Row = HashMap<String, String>;
 
 /// Ticks between a stick change in KSP2's trace and its first push on the air (see `fly`).
 const INPUT_LAG_TICKS: usize = 3;
-/// How far each plane may stray (see `report`). The straight-winged plane still pitches up about 4.5 degrees less
-/// than KSP2's in its pitch pulse: its pitch torque matches KSP2's at the stick's onset, then falls off faster as
-/// the plane pitches, so it climbs less and keeps more speed. An open gap these limits only hold from growing.
-const LIMIT_STRAIGHT: [f64; 6] = [5.0, 4.0, 2.0, 5.0, 9.5, 0.5];
+/// How far each plane may stray (see `report`). The straight-winged plane still climbs a few m/s slower than
+/// KSP2's after its pitch pulse; its wings weigh 4 to 6 percent more than KSP2's, from edge-on drag-cube areas
+/// a little larger than KSP2's render gives.
+const LIMIT_STRAIGHT: [f64; 6] = [1.5, 3.5, 1.5, 1.6, 6.0, 0.15];
 const LIMIT_SWEPT: [f64; 6] = [0.6, 3.0, 0.5, 0.3, 1.0, 0.1];
 const LIMIT_SMALL: [f64; 6] = [0.6, 5.0, 0.5, 0.3, 1.5, 0.1];
 
