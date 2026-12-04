@@ -100,6 +100,78 @@ namespace OpenSpaceExplorer.Validation
                 + " roll " + v.Roll_HorizonRelative.ToString("F2", Inv) + " heading " + v.Heading.ToString("F1", Inv));
         }
 
+        // Every part's drag cubes as KSP2 holds them (the rendered cube a procedural part's mass and drag read),
+        // with its rigidbody mass: once, when logging starts.
+        static void LogCubes(VesselComponent v, string path)
+        {
+            if (v == null) return;
+            string F(double x) => x.ToString("R", Inv);
+            using (var w = new StreamWriter(path, false))
+            {
+                w.WriteLine("index,part,mass,cube,weight,a0,a1,a2,a3,a4,a5,d0,d1,d2,d3,d4,d5,p0,p1,p2,p3,p4,p5,cx,cy,cz,sx,sy,sz");
+                int i = 0;
+                foreach (var part in v.SimulationObject.PartOwner.Parts)
+                {
+                    if (part.TryGetModuleData<PartComponentModule_Drag, Data_Drag>(out var drag))
+                        foreach (var cube in drag.cubes)
+                        {
+                            var row = new List<string> { i.ToString(Inv), part.Name, F(part.PhysicsMass), cube.Name, F(cube.Weight) };
+                            for (int k = 0; k < 6; k++) row.Add(F(cube.Area[k]));
+                            for (int k = 0; k < 6; k++) row.Add(F(cube.Drag[k]));
+                            for (int k = 0; k < 6; k++) row.Add(F(cube.Depth[k]));
+                            row.Add(F(cube.Center.x)); row.Add(F(cube.Center.y)); row.Add(F(cube.Center.z));
+                            row.Add(F(cube.Size.x)); row.Add(F(cube.Size.y)); row.Add(F(cube.Size.z));
+                            w.WriteLine(string.Join(",", row));
+                        }
+                    i++;
+                }
+            }
+        }
+
+        // Every airflow force this tick in Unity world space (the part rigidbody's transform applied to KSP2's
+        // relative force and point), with each rigidbody's mass and world centre of mass, and the craft's centre of
+        // mass, nose and top in world space: enough to sum the torque about the craft's centre of mass.
+        static void LogWorld(VesselComponent v, StreamWriter w, float t)
+        {
+            string F(double x) => x.ToString("R", Inv);
+            var bodies = new List<(int, string, Rigidbody, PartBehavior)>();
+            Vector3 com = Vector3.zero;
+            float mass = 0;
+            int i = 0;
+            foreach (var part in v.SimulationObject.PartOwner.Parts)
+            {
+                if (G.SpaceSimulation.TryGetViewObject(part.SimulationObject, out var view))
+                {
+                    var pb = view.GetComponent<PartBehavior>();
+                    var body = pb?.Rigidbody?.activeRigidBody;
+                    if (body != null) { bodies.Add((i, part.Name, body, pb)); com += body.worldCenterOfMass * body.mass; mass += body.mass; }
+                }
+                i++;
+            }
+            if (mass <= 0) return;
+            com /= mass;
+            Transform ctl = null;
+            if (G.SpaceSimulation.TryGetViewObject(v.SimulationObject, out var vv)) ctl = vv.transform;
+            var nose = ctl != null ? ctl.up : Vector3.zero;
+            var top = ctl != null ? -ctl.forward : Vector3.zero;
+            foreach (var (index, name, body, pb) in bodies)
+            {
+                var rb = pb.Rigidbody.Model;
+                if (rb == null) continue;
+                var tr = body.transform;
+                foreach (var list in new[] { rb.Forces, rb.SingleFrameForces })
+                    foreach (var f in list)
+                    {
+                        var fo = tr.TransformDirection(f.RelativeForce);
+                        var po = tr.TransformPoint(f.RelativePosition);
+                        var c = body.worldCenterOfMass;
+                        w.WriteLine(string.Join(",", new[] { t.ToString("F3", Inv), name, index.ToString(Inv), f.GetType().Name,
+                            F(fo.x), F(fo.y), F(fo.z), F(po.x), F(po.y), F(po.z), F(body.mass), F(c.x), F(c.y), F(c.z),
+                            F(com.x), F(com.y), F(com.z), F(nose.x), F(nose.y), F(nose.z), F(top.x), F(top.y), F(top.z) }));
+                    }
+            }
+        }
+
         public static IEnumerator Run(MonoBehaviour host, VesselComponent vessel, string dir, Action<string> mark)
         {
             var input = G.ViewController.flightInputHandler;
@@ -110,7 +182,10 @@ namespace OpenSpaceExplorer.Validation
                 using (var w = new StreamWriter(Path.Combine(dir, "out", "airfly-trace.csv"), false))
                 using (var fw = new StreamWriter(Path.Combine(dir, "out", "airfly-forces.csv"), false))
                 using (var dw = new StreamWriter(Path.Combine(dir, "out", "airfly-surfaces.csv"), false))
+                using (var ww = new StreamWriter(Path.Combine(dir, "out", "airfly-world.csv"), false))
                 {
+                    LogCubes(G.ViewController.GetActiveSimVessel(), Path.Combine(dir, "out", "airfly-cubes.csv"));
+                    ww.WriteLine("t,part,index,kind,fx,fy,fz,px,py,pz,mass,comx,comy,comz,vcx,vcy,vcz,nx,ny,nz,ux,uy,uz");
                     ReentryOrbit.forcesHeader = false;
                     dw.WriteLine("t,part,index,deflection_deg");
                     var deflection = typeof(Module_ControlSurface).GetField("_deflection", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
@@ -131,6 +206,7 @@ namespace OpenSpaceExplorer.Validation
                         var c = v.flightCtrlState;
                         float tt = (float)(ut - start);
                         ReentryOrbit.LogForces(v, fw, tt);
+                        LogWorld(v, ww, tt);
                         var frame = G.UniverseModel.inertialReferenceFrame.bodyMotionFrame;
                         var q = frame.localFrame.ToLocalRotation(v.ControlTransform.Rotation);
                         var wv = Vector.Reframed(frame.ToRelativeAngularVelocity(v.AngularVelocityMassAvg), frame.localFrame).vector;
