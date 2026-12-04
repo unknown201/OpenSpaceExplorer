@@ -1998,7 +1998,7 @@ pub fn flight_events(
         out.push(("Vessel recoverable".to_string(), "passive"));
     }
     if before.transferring && !now.transferring {
-        out.push(("Resource transfer finished".to_string(), "passive"));
+        out.push(("Transfer Completed".to_string(), "passive"));
     }
     if before.situation != now.situation {
         match now.situation {

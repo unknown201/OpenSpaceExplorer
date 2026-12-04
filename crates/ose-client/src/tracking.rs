@@ -22,7 +22,22 @@ pub struct Row {
     pub owner_rgb: String,
     /// What it is, for its map icon and the station's filters: "vessel", "debris", "eva" or "flag".
     pub kind: &'static str,
+    /// Marked a favorite (KSP2's object picker: a middle click).
+    pub favorite: bool,
 }
+
+/// The station's favorites key for a vessel or a body, as kept in this browser.
+pub fn favorite_key(vessel: Option<u64>, body: Option<&str>) -> Option<String> {
+    match (vessel, body) {
+        (Some(id), _) => Some(format!("v:{id}")),
+        (None, Some(name)) => Some(format!("b:{name}")),
+        _ => None,
+    }
+}
+
+/// KSP2's empty Favorites list (`Menu/TrackingStation/ObjectPicker/EmptyFavorites`).
+pub const EMPTY_FAVORITES: &str =
+    "Want to keep your favorite objects handy? Press MMB to favorite an object.";
 
 /// Situation as the original names it: the flight model's when the vessel is under it, otherwise from its
 /// orbit (a periapsis inside the atmosphere or the ground is sub-orbital).
@@ -70,6 +85,59 @@ pub const FILTERS: [(&str, &str); 4] = [
     ("flag", "Flags"),
 ];
 
+/// KSP2's object type for a station kind (`MapItemType`), which its search matches too.
+fn type_name(kind: &str) -> &'static str {
+    match kind {
+        "eva" => "Astronaut",
+        "flag" => "Flag",
+        "debris" => "Debris",
+        _ => "Vessel",
+    }
+}
+
+/// The station's search (`MapUI.ObjectEntrySearchPredicate`): the name or the object type contains the query,
+/// ignoring case. An empty query matches everything.
+pub fn matches_search(name: &str, kind: &str, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    q.is_empty() || name.to_lowercase().contains(&q) || kind.to_lowercase().contains(&q)
+}
+
+/// The vessels the search keeps.
+pub fn search_rows(rows: &[Row], query: &str) -> Vec<Row> {
+    rows.iter()
+        .filter(|r| matches_search(&r.name, type_name(r.kind), query))
+        .cloned()
+        .collect()
+}
+
+/// The body tree the search keeps: the bodies that match ("CelestialBody" matches them all) and the bodies
+/// they orbit, as KSP2 opens the parents of each match. `bodies` is (index, name, depth) in tree order.
+pub fn search_bodies(
+    bodies: &[(usize, String, usize)],
+    query: &str,
+) -> Vec<(usize, String, usize)> {
+    let mut keep = vec![false; bodies.len()];
+    for (k, (_, name, depth)) in bodies.iter().enumerate() {
+        if !matches_search(name, "CelestialBody", query) {
+            continue;
+        }
+        keep[k] = true;
+        let mut d = *depth;
+        for j in (0..k).rev() {
+            if bodies[j].2 < d {
+                keep[j] = true;
+                d = bodies[j].2;
+            }
+        }
+    }
+    bodies
+        .iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(b, _)| b.clone())
+        .collect()
+}
+
 /// The filter toggles, lit for kinds shown, with how many of each there are.
 pub fn render_filters(rows: &[Row], hidden: &[&str]) -> String {
     FILTERS
@@ -100,7 +168,7 @@ pub fn render_list(
     let mut html = String::new();
     for r in rows {
         html.push_str(&format!(
-            "<li class=\"ts-vessel{mine}{sel} {kind}\" data-ose=\"ts-vessel\" data-ose-id=\"{id}\">\
+            "<li class=\"ts-vessel{mine}{sel}{fav} {kind}\" data-ose=\"ts-vessel\" data-ose-id=\"{id}\">\
              <span class=\"name\">{name}</span><span class=\"meta\">{body} \u{b7} {sit} \u{b7} {alt}{owner}</span></li>",
             kind = r.kind,
             owner = if r.owner.is_empty() || r.mine {
@@ -113,6 +181,7 @@ pub fn render_list(
                 )
             },
             mine = if r.mine { " mine" } else { "" },
+            fav = if r.favorite { " fav" } else { "" },
             sel = if selected == Some(r.id) { " selected" } else { "" },
             id = r.id,
             name = esc(&r.name),
@@ -190,14 +259,19 @@ pub struct BodyCard {
 /// One row of the body list: catalog index, name, depth in the hierarchy (0 the star). Each body shows its
 /// render (`assets/ui/bodies/<id>.png`, tools/render_body_icons.py), as the original's list does; without it,
 /// the flat planet glyph.
-pub fn render_body_list(bodies: &[(usize, String, usize)], selected: Option<usize>) -> String {
+pub fn render_body_list(
+    bodies: &[(usize, String, usize)],
+    selected: Option<usize>,
+    favorite: &dyn Fn(&str) -> bool,
+) -> String {
     let mut html = String::from("<li class=\"ts-section\">Celestial Bodies</li>");
     for (i, name, depth) in bodies {
         html.push_str(&format!(
-            "<li class=\"ts-body{sel}\" data-ose=\"ts-body\" data-ose-body=\"{i}\" style=\"padding-left:{pad}px\">\
+            "<li class=\"ts-body{sel}{fav}\" data-ose=\"ts-body\" data-ose-body=\"{i}\" style=\"padding-left:{pad}px\">\
              <span class=\"name\"><img class=\"bi\" src=\"assets/ui/bodies/{name}.png\" alt=\"\" \
              onerror=\"this.parentNode.classList.add('noicon');this.remove()\" />{name}</span></li>",
             sel = if selected == Some(*i) { " selected" } else { "" },
+            fav = if favorite(name) { " fav" } else { "" },
             pad = 10 + 14 * depth,
             name = esc(name),
         ));
@@ -386,6 +460,31 @@ pub fn render_body_info(b: &BodyCard, index: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_search_matches_names_and_types_and_keeps_the_parents() {
+        assert!(matches_search("Mun Lander", "Vessel", "mun"));
+        assert!(matches_search("Jeb", "Astronaut", "astro"), "by type");
+        assert!(!matches_search("Jeb", "Astronaut", "mun"));
+        assert!(matches_search("anything", "Vessel", "  "));
+        let tree = vec![
+            (0, "Kerbol".to_string(), 0),
+            (1, "Kerbin".to_string(), 1),
+            (2, "Mun".to_string(), 2),
+            (3, "Minmus".to_string(), 2),
+            (4, "Duna".to_string(), 1),
+        ];
+        let names = |q: &str| {
+            search_bodies(&tree, q)
+                .into_iter()
+                .map(|b| b.1)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("mun"), ["Kerbol", "Kerbin", "Mun"]);
+        assert_eq!(names("du"), ["Kerbol", "Duna"]);
+        assert_eq!(names("celestial").len(), 5);
+        assert!(names("zzz").is_empty());
+    }
+
     use super::*;
 
     #[test]
@@ -425,6 +524,7 @@ mod tests {
 
     fn row(id: u64, name: &str, mine: bool, sit: &'static str) -> Row {
         Row {
+            favorite: false,
             id,
             name: name.into(),
             mine,

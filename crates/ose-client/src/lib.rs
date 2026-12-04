@@ -389,6 +389,9 @@ struct App {
     /// The VAB Colors tool paints the selected part rather than the whole vehicle.
     paint_part: bool,
     ts_mine_only: bool,
+    /// The station's Favorites tab, and the favorites kept in this browser (`tracking::favorite_key`).
+    ts_favorites_only: bool,
+    ts_favorites: Vec<String>,
     /// The Colonies tab (protocol 75), the colony picked there, and when the colonies were last asked for.
     ts_colonies: bool,
     ts_colony: Option<u64>,
@@ -1132,6 +1135,8 @@ pub fn start() -> Result<(), JsValue> {
         km_selected: None,
         paint_part: false,
         ts_mine_only: false,
+        ts_favorites_only: false,
+        ts_favorites: Vec::new(),
         ts_colonies: false,
         ts_colony: None,
         colonies_asked_ms: 0.0,
@@ -2938,11 +2943,63 @@ fn install_menu(app: &Shared) -> Result<(), JsValue> {
             Box::new(move |a| {
                 let mut app = a.borrow_mut();
                 app.ts_mine_only = mine;
+                app.ts_favorites_only = false;
                 app.ts_colonies = false;
                 app.ts_routes = false;
                 app.render_tracking();
             }),
         )?;
+    }
+    wire(
+        "ts-tab-favorites",
+        Box::new(|a| {
+            let mut app = a.borrow_mut();
+            app.ts_favorites_only = true;
+            app.ts_mine_only = false;
+            app.ts_colonies = false;
+            app.ts_routes = false;
+            app.render_tracking();
+        }),
+    )?;
+    // A middle click marks a vessel or a body a favorite, or unmarks it (KSP2's object picker).
+    if let Some(panel) = doc.get_element_by_id("ts-list") {
+        let a = app.clone();
+        let cb = Closure::<dyn FnMut(MouseEvent)>::new(move |ev: MouseEvent| {
+            if ev.button() != 1 {
+                return;
+            }
+            let Some(el) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+                return;
+            };
+            let Some(li) = el.closest("[data-ose-id],[data-ose-body]").ok().flatten() else {
+                return;
+            };
+            ev.prevent_default();
+            let mut app = a.borrow_mut();
+            let vessel = li
+                .get_attribute("data-ose-id")
+                .and_then(|s| s.parse::<u64>().ok());
+            let body = li
+                .get_attribute("data-ose-body")
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|i| app.scene.as_ref()?.bodies.get(i).map(|b| b.id.clone()));
+            let Some(key) = tracking::favorite_key(vessel, body.as_deref()) else {
+                return;
+            };
+            match app.ts_favorites.iter().position(|k| *k == key) {
+                Some(at) => {
+                    app.ts_favorites.remove(at);
+                }
+                None => app.ts_favorites.push(key),
+            }
+            store(
+                &format!("ose.favorites.{}", app.campaign_id),
+                &app.ts_favorites.join("\n"),
+            );
+            app.render_tracking();
+        });
+        panel.add_event_listener_with_callback("auxclick", cb.as_ref().unchecked_ref())?;
+        cb.forget();
     }
     wire(
         "ts-tab-colonies",
@@ -4433,6 +4490,12 @@ fn install_menu(app: &Shared) -> Result<(), JsValue> {
             }
         });
         cats.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
+        cb.forget();
+    }
+    if let Some(search) = doc.get_element_by_id("ts-search") {
+        let a = app.clone();
+        let cb = Closure::<dyn FnMut()>::new(move || a.borrow_mut().render_tracking());
+        search.add_event_listener_with_callback("input", cb.as_ref().unchecked_ref())?;
         cb.forget();
     }
     if let Some(search) = doc.get_element_by_id("vab-search") {
@@ -7104,6 +7167,14 @@ impl App {
                     }
                 }
                 self.untracked_missions = stored(&format!("ose.untracked.{campaign_id}"))
+                    .map(|s| {
+                        s.lines()
+                            .filter(|l| !l.is_empty())
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.ts_favorites = stored(&format!("ose.favorites.{campaign_id}"))
                     .map(|s| {
                         s.lines()
                             .filter(|l| !l.is_empty())
@@ -11267,6 +11338,9 @@ impl App {
                     (scene.vessel_position(v, ut) - scene.position(rb, ut)).length() - body.radius_m
                 });
                 Some(tracking::Row {
+                    favorite: self
+                        .ts_favorites
+                        .contains(&tracking::favorite_key(Some(v.id), None).unwrap_or_default()),
                     id: v.id,
                     name: v.name.clone(),
                     mine: v.owner.is_some() && v.owner == self.player_id,
@@ -11370,6 +11444,7 @@ impl App {
         for (id, on) in [
             ("ts-tab-all", false),
             ("ts-tab-mine", false),
+            ("ts-tab-favorites", false),
             ("ts-tab-colonies", false),
             ("ts-tab-routes", true),
         ] {
@@ -11495,6 +11570,7 @@ impl App {
         for (id, on) in [
             ("ts-tab-all", false),
             ("ts-tab-mine", false),
+            ("ts-tab-favorites", false),
             ("ts-tab-colonies", true),
         ] {
             if let Some(el) = self.doc.get_element_by_id(id) {
@@ -11521,9 +11597,41 @@ impl App {
         }
         let rows = self.tracking_rows();
         if let Some(el) = self.doc.get_element_by_id("ts-list") {
-            let mut html =
-                tracking::render_list(&rows, self.ts_selected, self.ts_mine_only, &self.ts_hidden);
-            html.push_str(&tracking::render_body_list(&self.body_tree(), self.ts_body));
+            // KSP2's object picker search (`Search for "Mun"`): names or object types
+            let query = input_string(&self.doc, "ts-search").unwrap_or_default();
+            let favs = &self.ts_favorites;
+            let fav_body = |name: &str| {
+                favs.contains(&tracking::favorite_key(None, Some(name)).unwrap_or_default())
+            };
+            let mut found = tracking::search_rows(&rows, &query);
+            let mut bodies = tracking::search_bodies(&self.body_tree(), &query);
+            // KSP2's Favorites (`ObjectPickerSortType.SortByFavorites`): only the objects marked with a middle click
+            if self.ts_favorites_only {
+                found.retain(|r| r.favorite);
+                bodies.retain(|b| fav_body(&b.1));
+            }
+            let mut html = if self.ts_favorites_only && found.is_empty() && bodies.is_empty() {
+                format!(
+                    "<li class=\"ts-empty\" data-ose=\"ts-empty-favorites\">{}</li>",
+                    tracking::EMPTY_FAVORITES
+                )
+            } else {
+                let mut html = tracking::render_list(
+                    &found,
+                    self.ts_selected,
+                    self.ts_mine_only,
+                    &self.ts_hidden,
+                );
+                html.push_str(&tracking::render_body_list(
+                    &bodies,
+                    self.ts_body,
+                    &fav_body,
+                ));
+                html
+            };
+            if self.ts_favorites_only {
+                html = html.replace("<li class=\"ts-empty\">no vessels being tracked</li>", "");
+            }
             // The list is redrawn twice a second; only touch the page when it changed (keeps hover and scroll).
             let key = format!("{}:{}", html.len(), hud::fnv(&html));
             if el.get_attribute("data-ose-key").as_deref() != Some(key.as_str()) {
@@ -11538,8 +11646,9 @@ impl App {
             }
         }
         for (id, on) in [
-            ("ts-tab-all", !self.ts_mine_only),
-            ("ts-tab-mine", self.ts_mine_only),
+            ("ts-tab-all", !self.ts_mine_only && !self.ts_favorites_only),
+            ("ts-tab-mine", self.ts_mine_only && !self.ts_favorites_only),
+            ("ts-tab-favorites", self.ts_favorites_only),
         ] {
             if let Some(el) = self.doc.get_element_by_id(id) {
                 el.class_list().toggle_with_force("on", on).ok();
@@ -16766,6 +16875,7 @@ impl App {
             star_pos: g(star),
             body_id: &body.id,
             body_radius: body.radius_m,
+            body_mu: body.mu,
             atmosphere_m: if body.has_atmosphere {
                 body.atmosphere_depth_m
             } else {

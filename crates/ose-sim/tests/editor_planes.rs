@@ -84,8 +84,14 @@ const KSP2_TAKEOFF: [(&str, Option<(f64, f64)>); 4] = [
     ("Booster plane", Some((2.74, 117.6))),
 ];
 
+/// KSP2's Small ran off the end of Runway_1 at about 155 m/s, still on its wheels: its runs say nothing past
+/// that, so ours stop there too (left to run on a runway with no end, a plane held down by its wings reaches
+/// Mach 1 on its wheels, where a bounce can lift it).
+const RUNWAY_END_MPS: f64 = 160.0;
+
 /// Our run of KSP2's takeoff: (seconds from the stick to leaving the runway, speed then, the highest nose
-/// on the runway in degrees), or `None` if it never leaves within 60 s of the stick.
+/// on the runway in degrees), or `None` if it never leaves within 60 s of the stick or before it would have
+/// run off the end of the runway (`RUNWAY_END_MPS`).
 fn ose_takeoff(c: &ose_data::craft::Craft) -> Option<(f64, f64, f64)> {
     let (mut u, v, spin) = on_runway(c);
     u.step();
@@ -116,7 +122,7 @@ fn ose_takeoff(c: &ose_data::craft::Craft) -> Option<(f64, f64, f64)> {
                     return Some(((i - s) as f64 / TICKS_PER_SECOND as f64, speed, top));
                 }
                 top = top.max(pitch);
-                if i - s > 60 * TICKS_PER_SECOND {
+                if i - s > 60 * TICKS_PER_SECOND || speed > RUNWAY_END_MPS {
                     return None;
                 }
             }
