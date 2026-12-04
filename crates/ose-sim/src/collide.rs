@@ -1433,8 +1433,10 @@ mod tests {
         assert!(at(1.1).is_none(), "the cones do not touch at 1.1 m");
         let (depth, n, _) = at(0.8).expect("they touch at 0.8 m");
         assert!(depth > 0.0 && depth < 0.3, "{depth}");
-        // the normal pushes the lower pod (a) away from the upper one: down and to the side
-        assert!(n.x < 0.0 && n.y < 0.0, "{n:?}");
+        // the normal pushes the lower pod (a) away from the upper one: down, as the upper pod's flat base sits
+        // over the lower pod's flat top (KSP2's pod collider is a plain frustum, 0.27 m across the top) and
+        // that is the shallowest way out
+        assert!(n.x <= 0.0 && n.y < -0.9, "{n:?}");
     }
 
     #[test]

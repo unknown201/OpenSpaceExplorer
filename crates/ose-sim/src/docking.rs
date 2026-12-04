@@ -2165,6 +2165,11 @@ mod tests {
         );
         // side by side (B turned 90 degrees) its port strikes A's as a hull does
         let (mut u, a, b) = pair(-0.1, 0.2, DVec3::new(1.0, 0.0, 0.0));
+        // and drifting into A's side: turned, B's port stands 0.82 m off A's, just clear of it on the ports'
+        // KSP2 colliders (0.625 m round, 0.10 m below the face)
+        let mut p = u.powered(b).unwrap().clone();
+        p.v = p.v + DVec3::new(0.3, 0.0, 0.0);
+        u.set_powered(b, p);
         u.dock_latched(&d, &res, &spec);
         assert!(u
             .world

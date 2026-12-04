@@ -10,7 +10,8 @@ same colliders, live.
 Each part's points (every enabled solid collider's vertices, or its primitive's outline) are written in the
 part's own Unity frame, metres, to the millimetre, into `assets/own/collision-hulls.json` (`{part id: [[x, y, z],
 ...]}`), replacing the render-mesh hull `tools/export_collision_hulls.py` wrote for any part that has colliders;
-parts without any keep that hull. Like that exporter, each part keeps only its points farthest along 162 directions,
+parts without any keep that hull, as do parts whose colliders leave their authored bounds (deployables, whose
+prefabs hold their colliders deployed). Like that exporter, each part keeps only its points farthest along 162 directions,
 whose hull is within a few percent of the whole's. Procedural parts collide on the colliders baked with their shape and are left
 out here.
 
@@ -151,11 +152,29 @@ def colliders(root, skip=()):
     return out
 
 
+def fits(points, bounds):
+    """Whether a hull sits in a part's authored bounds (Unity part frame), within a quarter of their largest side.
+
+    A deployable's prefab carries its colliders as deployed (an antenna's open dish, a scanner's boom, a launch
+    clamp's tower): those would collide where the stowed part is not, so such parts keep their render hull, or
+    their box (as `ose_sim::collide`'s `part_models_sit_in_their_authored_bounds` checks)."""
+    c, size = bounds["center_m"], bounds["size_m"]
+    c = [c["x"], c["y"], c["z"]] if isinstance(c, dict) else c
+    size = [size["x"], size["y"], size["z"]] if isinstance(size, dict) else size
+    big = max(size)
+    for k in range(3):
+        lo, hi = min(p[k] for p in points), max(p[k] for p in points)
+        if abs(lo - (c[k] - size[k] / 2)) >= 0.25 * big or abs(hi - (c[k] + size[k] / 2)) >= 0.25 * big:
+            return False
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--install", type=Path, default=Path(DEFAULT_INSTALL))
     parser.add_argument("--data", type=Path, default=ROOT / "assets/ksp2/data/parts")
     parser.add_argument("--out", type=Path, default=ROOT / "assets/own/collision-hulls.json")
+    parser.add_argument("--catalog", type=Path, default=ROOT / "assets/own/parts-catalog.json")
     parser.add_argument("--only", nargs="*", help="part ids to export (default: every part)")
     parser.add_argument("--report", type=Path, help="also write each part's colliders here (JSON)")
     args = parser.parse_args()
@@ -163,7 +182,8 @@ def main() -> int:
     hulls = json.loads(args.out.read_text(encoding="utf-8")) if args.out.exists() else {}
     report = {}
     dirs = directions()
-    replaced, kept, failed = 0, 0, []
+    bounds = {d["id"]: d.get("bounds") for d in json.loads(args.catalog.read_text(encoding="utf-8"))}
+    replaced, kept, failed, deployed = 0, 0, [], []
     for path in sorted(args.data.glob("*.json")):
         pid = path.stem
         if args.only and pid not in args.only:
@@ -185,6 +205,9 @@ def main() -> int:
         # model-only roots share the prefab's name; the part prefab is the one with the most colliders
         cols = max(found, key=len)
         pts = support([[round(c, 3) for c in p] for _, _, ps in cols for p in ps], dirs)
+        if bounds.get(pid) and not fits(pts, bounds[pid]):
+            deployed.append(pid)
+            continue
         hulls[pid] = pts
         report[pid] = [{"name": n, "kind": k, "points": len(ps)} for n, k, ps in cols]
         replaced += 1
@@ -193,6 +216,8 @@ def main() -> int:
     if args.report:
         args.report.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(f"{replaced} parts on their colliders, {kept} without colliders keep their render hull -> {args.out}")
+    if deployed:
+        print(f"{len(deployed)} whose colliders leave their bounds keep their render hull or box: " + ", ".join(deployed))
     if failed:
         print(f"{len(failed)} failed: " + ", ".join(failed), file=sys.stderr)
     return 0
