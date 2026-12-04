@@ -129,6 +129,166 @@ namespace OpenSpaceExplorer.Validation
             }
         }
 
+        // Each procedural part's drag cube rendered again as KSP2's DragCubeGenerator renders it (its private
+        // SetupPartForRender, SetAeroCamera and CalculatePartBounds copied here; its _dragCubeMaterial taken by
+        // reflection), with KSP2's own public DragRenderer.RenderAeroTexture and CalculateAerodynamics: every face's
+        // 256 px render as a PNG (r drag, g depth, a coverage), its camera and areas, and the world-space triangles of
+        // every renderer it draws, so OSE can rasterise the same triangles and compare pixel by pixel. Once, when
+        // logging starts; airfly-cubes.csv holds the cube KSP2 itself kept, to check this replay against.
+        static void DumpCubeRenders(VesselComponent v, string outDir)
+        {
+            const int Layer = 29;
+            var np = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var gen = GameManager.Instance.Game.GetComponent<DragCubeGenerator>();
+            var mat = gen == null ? null : typeof(DragCubeGenerator).GetField("_dragCubeMaterial", np)?.GetValue(gen) as Material;
+            var modelField = typeof(Module_Drag).GetField("_modelTransform", np);
+            Directory.CreateDirectory(outDir);
+            string F(double x) => x.ToString("R", Inv);
+            string V(Vector3 x) => F(x.x) + "," + F(x.y) + "," + F(x.z);
+            using (var meta = new StreamWriter(Path.Combine(outDir, "renders.csv"), false))
+            using (var tris = new StreamWriter(Path.Combine(outDir, "triangles.csv"), false))
+            using (var log = new StreamWriter(Path.Combine(outDir, "renderers.csv"), false))
+            {
+                meta.WriteLine("index,part,face,ortho,far,camx,camy,camz,dirx,diry,dirz,area,drag,depth,pixels,bcx,bcy,bcz,bsx,bsy,bsz");
+                tris.WriteLine("index,renderer,submesh,ax,ay,az,bx,by,bz,cx,cy,cz");
+                log.WriteLine("index,part,renderer,name,kind,tag,enabled,materials,shader,mesh,vertices,lossyx,lossyy,lossyz,model_rx,model_ry,model_rz,model_rw");
+                if (mat == null) { log.WriteLine("no drag cube material"); return; }
+                int i = 0;
+                foreach (var part in v.SimulationObject.PartOwner.Parts)
+                {
+                    int index = i++;
+                    if (!part.Name.Contains("procedural")) continue;
+                    if (!G.SpaceSimulation.TryGetViewObject(part.SimulationObject, out var view)) continue;
+                    var md = view.GetComponentInChildren<Module_Drag>();
+                    var model = md == null ? null : modelField?.GetValue(md) as Transform;
+                    if (model == null) { log.WriteLine(index + "," + part.Name + ",-1,no model"); continue; }
+                    var copy = UnityEngine.Object.Instantiate(model.gameObject);
+                    var rt = RenderTexture.GetTemporary(256, 256, 16, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
+                    var tex = new Texture2D(256, 256, TextureFormat.ARGB32, false);
+                    var camObject = new GameObject("AeroCamera");
+                    try
+                    {
+                        copy.SetActive(true);
+                        foreach (var mb in copy.GetComponentsInChildren<MonoBehaviour>(true)) mb.enabled = false;
+                        foreach (var c in copy.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+                        copy.SetLayerRecursive(Layer, 2);
+                        var all = new List<Renderer>();
+                        copy.GetComponentsInChildren(all);
+                        var drawn = new List<Renderer>();
+                        int r = 0;
+                        foreach (var rend in all)
+                        {
+                            bool tagged = rend != null && rend.gameObject.CompareTag(DragRendererSettings.DRAG_CUBE_TAG);
+                            Mesh mesh = null;
+                            if (rend is SkinnedMeshRenderer sk) { mesh = new Mesh(); sk.BakeMesh(mesh); }
+                            else if (rend is MeshRenderer) mesh = rend.GetComponent<MeshFilter>()?.sharedMesh;
+                            var q = model.rotation;
+                            log.WriteLine(string.Join(",", new[] { index.ToString(Inv), part.Name, r.ToString(Inv), rend.name, rend.GetType().Name,
+                                rend.tag, rend.enabled.ToString(), rend.sharedMaterials.Length.ToString(Inv),
+                                rend.sharedMaterials.Length > 0 && rend.sharedMaterials[0] != null ? rend.sharedMaterials[0].shader.name.Replace(',', ' ') : "",
+                                mesh != null ? mesh.name.Replace(',', ' ') : "", mesh != null ? mesh.vertexCount.ToString(Inv) : "0",
+                                V(rend.transform.lossyScale), F(q.x), F(q.y), F(q.z), F(q.w) }));
+                            if (tagged)
+                            {
+                                drawn.Add(rend);
+                                if (mesh != null)
+                                {
+                                    // a baked skinned mesh is in its renderer's space without scale; a plain one with it
+                                    var m = rend is SkinnedMeshRenderer
+                                        ? Matrix4x4.TRS(rend.transform.position, rend.transform.rotation, Vector3.one)
+                                        : rend.transform.localToWorldMatrix;
+                                    var verts = mesh.vertices;
+                                    for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                                    {
+                                        var t = mesh.GetTriangles(sub);
+                                        for (int k = 0; k + 2 < t.Length; k += 3)
+                                            tris.WriteLine(index.ToString(Inv) + "," + r.ToString(Inv) + "," + sub.ToString(Inv) + ","
+                                                + V(m.MultiplyPoint3x4(verts[t[k]])) + "," + V(m.MultiplyPoint3x4(verts[t[k + 1]])) + "," + V(m.MultiplyPoint3x4(verts[t[k + 2]])));
+                                    }
+                                }
+                                rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                                rend.receiveShadows = false;
+                                var mats = new Material[rend.sharedMaterials.Length];
+                                for (int k = 0; k < mats.Length; k++)
+                                {
+                                    mats[k] = new Material(mat);
+                                    var src = rend.sharedMaterials[k];
+                                    if (src == null) continue;
+                                    if (src.shader.name.Contains("Alpha") && src.HasProperty("_MainTex"))
+                                    {
+                                        mats[k].SetTexture("_MainTex", src.GetTexture("_MainTex"));
+                                        mats[k].SetTextureOffset("_MainTex", src.GetTextureOffset("_MainTex"));
+                                        mats[k].SetTextureScale("_MainTex", src.GetTextureScale("_MainTex"));
+                                    }
+                                    if (src.HasProperty("_BumpMap"))
+                                    {
+                                        mats[k].SetTexture("_BumpMap", src.GetTexture("_BumpMap"));
+                                        mats[k].SetTextureOffset("_BumpMap", src.GetTextureOffset("_BumpMap"));
+                                        mats[k].SetTextureScale("_BumpMap", src.GetTextureScale("_BumpMap"));
+                                    }
+                                }
+                                rend.materials = mats;
+                            }
+                            r++;
+                        }
+                        // CalculatePartBounds: the drawn renderers' world bounds, those active when it runs
+                        Bounds b = default;
+                        bool any = false;
+                        foreach (var rend in copy.GetComponentsInChildren<Renderer>())
+                            if (rend.CompareTag(DragRendererSettings.DRAG_CUBE_TAG))
+                            {
+                                if (any) b.Encapsulate(rend.bounds); else { b = rend.bounds; any = true; }
+                            }
+                        var cam = camObject.AddComponent<Camera>();
+                        cam.clearFlags = CameraClearFlags.Color;
+                        cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                        cam.orthographic = true;
+                        cam.orthographicSize = 1f;
+                        cam.aspect = 1f;
+                        cam.targetTexture = rt;
+                        cam.enabled = false;
+                        cam.allowHDR = false;
+                        cam.cullingMask = 1 << Layer;
+                        cam.transform.parent = copy.transform;
+                        float off = DragRendererSettings.AERO_CAMERA_OFFSET;
+                        for (int face = 0; face < 6; face++)
+                        {
+                            Vector3 dir, at;
+                            float size, depth0;
+                            switch (face)
+                            {
+                                case 0: dir = Vector3.right; at = new Vector3(b.min.x - off, b.center.y, b.center.z); size = Mathf.Max(b.size.z, b.size.y); depth0 = b.size.x; break;
+                                case 1: dir = Vector3.left; at = new Vector3(b.max.x + off, b.center.y, b.center.z); size = Mathf.Max(b.size.z, b.size.y); depth0 = b.size.x; break;
+                                case 2: dir = Vector3.up; at = new Vector3(b.center.x, b.min.y - off, b.center.z); size = Mathf.Max(b.size.x, b.size.z); depth0 = b.size.y; break;
+                                case 3: dir = Vector3.down; at = new Vector3(b.center.x, b.max.y + off, b.center.z); size = Mathf.Max(b.size.x, b.size.z); depth0 = b.size.y; break;
+                                case 4: dir = Vector3.forward; at = new Vector3(b.center.x, b.center.y, b.min.z - off); size = Mathf.Max(b.size.x, b.size.y); depth0 = b.size.z; break;
+                                default: dir = Vector3.back; at = new Vector3(b.center.x, b.center.y, b.max.z + off); size = Mathf.Max(b.size.x, b.size.y); depth0 = b.size.z; break;
+                            }
+                            cam.transform.SetPositionAndRotation(at, Quaternion.LookRotation(dir));
+                            cam.orthographicSize = size / 2f;
+                            cam.nearClipPlane = 0f;
+                            cam.farClipPlane = depth0 + off * 2f;
+                            DragRenderer.RenderAeroTexture(cam, drawn.ToArray(), rt, tex);
+                            DragRenderer.CalculateAerodynamics(out var area, out var drag, out var depth, tex, cam);
+                            int pixels = 0;
+                            foreach (var px in tex.GetPixels32()) if (px.a != 0) pixels++;
+                            File.WriteAllBytes(Path.Combine(outDir, "part" + index + "-face" + face + ".png"), tex.EncodeToPNG());
+                            meta.WriteLine(string.Join(",", new[] { index.ToString(Inv), part.Name, face.ToString(Inv), F(cam.orthographicSize), F(cam.farClipPlane),
+                                V(at), V(dir), F(area), F(drag), F(depth), pixels.ToString(Inv), V(b.center), V(b.size) }));
+                        }
+                    }
+                    catch (Exception e) { log.WriteLine(index + "," + part.Name + ",-1,error " + e.Message.Replace(',', ' ').Replace('\n', ' ')); }
+                    finally
+                    {
+                        RenderTexture.ReleaseTemporary(rt);
+                        UnityEngine.Object.Destroy(tex);
+                        UnityEngine.Object.Destroy(camObject);
+                        UnityEngine.Object.Destroy(copy);
+                    }
+                }
+            }
+        }
+
         // Every airflow force this tick in Unity world space (the part rigidbody's transform applied to KSP2's
         // relative force and point), with each rigidbody's mass and world centre of mass, and the craft's centre of
         // mass, nose and top in world space: enough to sum the torque about the craft's centre of mass.
@@ -186,6 +346,7 @@ namespace OpenSpaceExplorer.Validation
                 using (var ww = new StreamWriter(Path.Combine(dir, "out", "airfly-world.csv"), false))
                 {
                     LogCubes(G.ViewController.GetActiveSimVessel(), Path.Combine(dir, "out", "airfly-cubes.csv"));
+                    DumpCubeRenders(G.ViewController.GetActiveSimVessel(), Path.Combine(dir, "out", "cube-renders"));
                     ww.WriteLine("t,part,index,kind,fx,fy,fz,px,py,pz,mass,comx,comy,comz,vcx,vcy,vcz,nx,ny,nz,ux,uy,uz");
                     ReentryOrbit.forcesHeader = false;
                     dw.WriteLine("t,part,index,deflection_deg");
