@@ -1697,6 +1697,35 @@ pub fn control_tooltip(has_control: bool, comm_connected: bool) -> &'static str 
     }
 }
 
+/// KSP2's Transmission Failed alert for why a transmission stalled (`Science/Notifications/Transmission_*`).
+pub fn transmission_failed_text(why: &str) -> String {
+    let w = why.to_lowercase();
+    if w.contains("commnet") {
+        "Transmission Failed: Research Report: Transmission Failed, Out of Range".into()
+    } else if w.contains("electric") {
+        "Transmission Failed: Research Report: Transmission Failed, Out of Electrical Charge!"
+            .into()
+    } else {
+        format!("Transmission Failed: {why}")
+    }
+}
+
+/// KSP2's Research Report Submitted alert (`Science/Notifications/ResearchReportSubmitted`).
+pub fn report_submitted_text(points: f64) -> String {
+    format!(
+        "Research Report Submitted: Your Research Report has earned you {} Science Points",
+        fmt_points(points)
+    )
+}
+
+fn fmt_points(p: f64) -> String {
+    if (p - p.round()).abs() < 1e-6 {
+        format!("{:.0}", p)
+    } else {
+        format!("{:.1}", p)
+    }
+}
+
 /// An orbit whose periapsis is at or below the body's highest terrain (KSP2's crash-course check).
 pub fn on_crash_course(orbit: &ose_net::OrbitElements, body: &ose_net::BodyInfo) -> bool {
     let pe = orbit.semi_major_axis_m * (1.0 - orbit.eccentricity);
@@ -2646,6 +2675,28 @@ pub fn players_html(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn science_alerts_read_as_ksp2s() {
+        assert_eq!(
+            transmission_failed_text("no CommNet connection to the KSC"),
+            "Transmission Failed: Research Report: Transmission Failed, Out of Range"
+        );
+        assert!(transmission_failed_text("out of electric charge")
+            .ends_with("Out of Electrical Charge!"));
+        assert_eq!(
+            transmission_failed_text("no working antenna"),
+            "Transmission Failed: no working antenna"
+        );
+        assert_eq!(
+            report_submitted_text(12.0),
+            "Research Report Submitted: Your Research Report has earned you 12 Science Points"
+        );
+        assert!(
+            report_submitted_text(7.25).contains(" 7.2 ")
+                || report_submitted_text(7.25).contains(" 7.3 ")
+        );
+    }
+
     #[test]
     fn the_control_tooltip_names_ksp2s_control_states() {
         assert!(control_tooltip(true, false).starts_with("Full Control"));
