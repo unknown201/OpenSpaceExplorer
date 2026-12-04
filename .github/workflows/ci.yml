@@ -18,6 +18,8 @@ jobs:
       - run: cargo test --release -p ose-pilot -p ose-routes
       # Planes built in the editor taking off (crates/ose-sim/tests/editor_planes.rs), likewise.
       - run: cargo test --release -p ose-sim --test editor_planes
+      # The hangar planes flown in the air against KSP2's captures (crates/ose-sim/tests/ksp2_plane_airfly.rs).
+      - run: cargo test --release -p ose-sim --test ksp2_plane_airfly
       - run: python -B -m unittest discover -s tools/tests
       - run: cargo check -p ose-client --target wasm32-unknown-unknown
 
