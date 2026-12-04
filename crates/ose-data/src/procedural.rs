@@ -1409,16 +1409,16 @@ mod tests {
             (sx * sx + sz * sz) / 12.0,
             (sx * sx + sy * sy) / 12.0,
         ];
-        for k in 0..3 {
+        for (k, row) in t.iter().enumerate() {
             assert!(
-                (t[k][k] - want[k]).abs() < 1e-3 * want[k],
+                (row[k] - want[k]).abs() < 1e-3 * want[k],
                 "{k}: {} vs {}",
-                t[k][k],
+                row[k],
                 want[k]
             );
-            for j in 0..3 {
+            for (j, x) in row.iter().enumerate() {
                 if j != k {
-                    assert!(t[k][j].abs() < 1e-6, "off-diagonal {k}{j}: {}", t[k][j]);
+                    assert!(x.abs() < 1e-6, "off-diagonal {k}{j}: {x}");
                 }
             }
         }
