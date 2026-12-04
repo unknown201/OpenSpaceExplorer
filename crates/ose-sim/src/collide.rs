@@ -14,7 +14,7 @@ use rapier3d_f64::parry::shape::{Capsule, ConvexPolyhedron, Cuboid, Shape};
 
 use crate::{bodies, flight, structure, Universe};
 
-/// A part's model for contacts up close: the convex hull of its meshes in its own frame (Z mirrored, as the
+/// A part's model for contacts up close: the convex hull of its colliders in its own frame (Z mirrored, as the
 /// vessel frame is), and the part's turn in the vessel frame.
 #[derive(Clone)]
 pub struct ModelHull {
@@ -22,8 +22,10 @@ pub struct ModelHull {
     pub turn: Rotation,
 }
 
-/// Every part's model hull, from `assets/own/collision-hulls.json` (`tools/export_collision_hulls.py`: the
-/// hull of each part's exported meshes, Unity part frame). Parts missing there keep their boxes.
+/// Every part's model hull, from `assets/own/collision-hulls.json` (Unity part frame): the hull of the part
+/// prefab's own solid colliders (`tools/export_part_colliders.py`, as KSP2's parts touch the ground and each
+/// other), or of its render meshes for a part without any (`tools/export_collision_hulls.py`). Parts missing
+/// there keep their boxes.
 fn model_hulls() -> &'static HashMap<String, Arc<ConvexPolyhedron>> {
     static HULLS: OnceLock<HashMap<String, Arc<ConvexPolyhedron>>> = OnceLock::new();
     HULLS.get_or_init(|| {
