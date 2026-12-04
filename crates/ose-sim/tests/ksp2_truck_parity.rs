@@ -51,7 +51,7 @@ fn charge(u: &Universe, v: bevy_ecs::entity::Entity) -> f64 {
 }
 
 #[test]
-fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_braking() {
+fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_braking_stands_it_on_its_nose() {
     let (mut u, v, spin) = on_flat_ground();
     let speed = |u: &Universe| {
         let p = u.powered(v).unwrap();
@@ -77,17 +77,29 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
     // its 3.5/s rate. Ours drew 3.5 times that and ran flat in 15 s.
     println!("full drive used {used:.1} units (KSP2 92.9), speeds {speeds:.2?}");
     assert!((used - 92.9).abs() < 0.1 * 92.9, "used {used:.1}");
-    // KSP2's speed 2, 4, 7, 10 and 15 s into the drive. Ours runs about 6% slow (0.90 m/s against 0.97 in the
-    // first second, 13.9 against 14.96 at 15 s).
-    for (ours, ksp2) in speeds[1..].iter().zip([2.31, 4.58, 7.60, 10.51, 14.96]) {
-        assert!((ours - ksp2).abs() < 0.12 * ksp2, "{ours:.2} m/s vs {ksp2}");
+    // KSP2's speed 2, 4, 7, 10 and 15 s into the drive, less what Runway_1 gave it: driven east it runs downhill,
+    // 0.47° (the trace's vertical speed held at -0.0082 of its speed), 0.080 m/s² of gravity along it. Its tyres
+    // pushed as ours do (VPP's 1.50 kN a wheel at 5.6 m/s, ours 1.53 at 5.3; 1.43 at 14.1, ours 1.45 at 13.9),
+    // and with the slope taken out KSP2's truck gains speed as ours does on flat ground (strike truck, with vpp_*
+    // columns, 2026-12-04)
+    const RUNWAY_SLOPE_MPS2: f64 = 9.81 * 0.0082;
+    for ((ours, ksp2), secs) in speeds[1..]
+        .iter()
+        .zip([2.31, 4.58, 7.60, 10.51, 14.96])
+        .zip([2.0, 4.0, 7.0, 10.0, 15.0])
+    {
+        let flat = ksp2 - RUNWAY_SLOPE_MPS2 * secs;
+        assert!(
+            (ours - flat).abs() < 0.03 * flat,
+            "{ours:.2} m/s vs {flat:.2}"
+        );
     }
     // brakes from 14.5 m/s: KSP2's truck pitched onto its front wheels, bottomed them out, bounced and stood on
     // its nose (88°), pivoting where its tilted wheel colliders' rays met the ground, behind the tyres, until its
     // cab touched (strike truck "-springs"). Driven on to KSP2's speed, on KSP2's automatic spring, its rays, its
-    // dampers pulling and its tyres on VPP's Smooth friction curve, ours follows it to 17° in the first second
-    // and rears to 63°, stays up for 3 s, then drops back 7.5 s in (KSP2's front wheels jitter between sticking
-    // and slipping and walk it on over)
+    // dampers pulling, its tyres on VPP's Smooth friction curve and pushing at the ground, and no tyre colliders,
+    // ours stands on its nose too, at 79°, a little sooner than KSP2's (which walks on over as its front wheels
+    // jitter between sticking and slipping)
     while speed(&u) < 14.9 {
         run(&mut u, 0.1);
     }
@@ -102,11 +114,18 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
         dip = dip.max(-p.facing.dot(p.r.normalized()).asin().to_degrees());
     }
     println!("nose down {dip:.1}°");
-    assert!(dip > 55.0, "it rears onto its front wheels: {dip:.1}°");
+    let nose = |u: &Universe| {
+        let p = u.powered(v).unwrap();
+        -p.facing.dot(p.r.normalized()).asin().to_degrees()
+    };
+    assert!(dip > 70.0, "it stands on its nose: {dip:.1}°");
+    assert!(nose(&u) > 60.0, "and stays there: {:.1}°", nose(&u));
     assert!(speed(&u) < 0.3, "the brakes stop it: {:.2} m/s", speed(&u));
-    u.set_drive(v, 1.0, 0.0, false);
-    run(&mut u, 2.0);
+    // KSP2's then sat on its nose at 74° through 10 s of half throttle and full steering: its front wheels
+    // cannot drive it back onto the others
+    u.set_drive(v, 0.5, 1.0, false);
+    run(&mut u, 5.0);
     let p = u.powered(v).unwrap();
     assert!(p.drive.powered > 0.5, "its motors still have charge");
-    assert!(speed(&u) > 1.0, "it drives on: {:.2} m/s", speed(&u));
+    assert!(nose(&u) > 60.0, "still on its nose: {:.1}°", nose(&u));
 }
