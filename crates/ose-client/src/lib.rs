@@ -456,6 +456,8 @@ struct App {
     soi_seen: std::cell::RefCell<std::collections::HashMap<u64, u16>>,
     /// Inactive vessels already announced as on a crash course (cleared once their orbit clears the ground).
     crash_course_seen: std::cell::RefCell<std::collections::HashSet<u64>>,
+    /// Why the transmission last stalled, to raise KSP2's Transmission Failed alert once per stall.
+    transmit_stall_seen: std::cell::RefCell<Option<String>>,
     crash_report_due: std::cell::Cell<Option<(u64, f64)>>,
     /// When the open flight report's records were last refreshed, ms.
     report_refresh_ms: std::cell::Cell<f64>,
@@ -1180,6 +1182,7 @@ pub fn start() -> Result<(), JsValue> {
         flight_watch: std::cell::RefCell::new(None),
         soi_seen: Default::default(),
         crash_course_seen: Default::default(),
+        transmit_stall_seen: Default::default(),
         crash_report_due: std::cell::Cell::new(None),
         report_refresh_ms: std::cell::Cell::new(0.0),
         flight_records: std::cell::RefCell::new(None),
@@ -7547,6 +7550,16 @@ impl App {
                     )
                 };
                 set_text(&self.doc, "fh-note", &msg);
+                // KSP2's experiment alerts (`PartComponentModule_ScienceExperiment.ManageNotifications`)
+                hud::push(
+                    &self.doc,
+                    if interrupted {
+                        "Experiment Interrupted: Left valid region"
+                    } else {
+                        "Experiment Completed: Experiment finished successfully"
+                    },
+                    if interrupted { "alert" } else { "passive" },
+                );
                 self.audio.play(if interrupted {
                     "ui_esc_open"
                 } else {
@@ -7566,6 +7579,7 @@ impl App {
                     set_text(&self.doc, "fh-note", "");
                     return;
                 }
+                let refused = reason.clone();
                 let msg = match reason {
                     Some(r) => r,
                     None => format!(
@@ -7581,6 +7595,13 @@ impl App {
                     ),
                 };
                 set_text(&self.doc, "fh-note", &msg);
+                // KSP2's Research Report Submitted alert (`ScienceManager.TrySubmitCompletedResearchReport`),
+                // one for each report scored
+                if refused.is_none() {
+                    for r in reports.iter().take(4) {
+                        hud::push(&self.doc, &hud::report_submitted_text(r.value), "passive");
+                    }
+                }
                 self.carried
                     .retain(|c| !reports.iter().any(|r| r.key == c.key));
                 self.render_inventory();
@@ -12628,6 +12649,14 @@ impl App {
     fn update_crew_buttons(&self, f: &ose_net::FlightReadout) {
         // Science on its way home (protocol 47): the Transmit button fills as a report goes, with the reports
         // still waiting, and says why when it stalls (no link, no power).
+        // KSP2's Transmission Failed alert (`ScienceStorageComponent`), once each time a transmission stalls.
+        let stall = f.transmitting.as_ref().and_then(|t| t.4.clone());
+        if *self.transmit_stall_seen.borrow() != stall {
+            if let Some(why) = &stall {
+                hud::push(&self.doc, &hud::transmission_failed_text(why), "alert");
+            }
+            self.transmit_stall_seen.replace(stall);
+        }
         if let Some(el) = self
             .doc
             .get_element_by_id("fh-transmit")
@@ -17493,6 +17522,35 @@ impl App {
                 if let Some(body) = scene.bodies.get(p.body as usize) {
                     let mine = scene::orbit_from(body.mu, &p.orbit);
                     let theirs = scene::orbit_from(body.mu, &t.orbit);
+                    // KSP2's intersect markers (`OrbitTargeter.UpdateIntersectNodes`): where the orbits pass
+                    // closest, on my next pass, with the separation then, and where the target is at that time
+                    for (k, nu) in scene::orbit_intersects(&mine, &theirs)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let dt = mine.time_to_true_anomaly(nu, ut);
+                        let when = ut + dt;
+                        if !(dt.is_finite() && dt >= 0.0 && when <= p.end_ut) {
+                            continue;
+                        }
+                        let here = mine.state_at_true_anomaly(nu).0;
+                        let there = theirs.position_at(when);
+                        events.push((
+                            to_km(positions[p.body as usize] + here),
+                            format!(
+                                "Intersect {} {} {}",
+                                k + 1,
+                                hud::fmt_dist((here - there).length()),
+                                hud::fmt_dt(dt)
+                            ),
+                            when,
+                        ));
+                        events.push((
+                            to_km(positions[p.body as usize] + there),
+                            format!("Target @ Intersect {}", k + 1),
+                            when,
+                        ));
+                    }
                     for (nu, label, inc) in scene::relative_nodes(&mine, &theirs) {
                         let dt = mine.time_to_true_anomaly(nu, ut);
                         let when = ut + dt;
@@ -17508,7 +17566,7 @@ impl App {
                 }
             }
         }
-        for k in 0..8 {
+        for k in 0..12 {
             let id = format!("map-ev-{k}");
             let el = match self.doc.get_element_by_id(&id) {
                 Some(e) => e,
