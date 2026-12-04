@@ -96,7 +96,7 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_braking_stands_it_on_its_
     u.set_drive(v, 0.0, 0.0, true);
     let mut dip: f64 = 0.0;
     // (the 8 s KSP2's run held them, and 2 s more for ours to settle back on its wheels)
-    for i in 0..10 * TICKS_PER_SECOND {
+    for _ in 0..10 * TICKS_PER_SECOND {
         u.step();
         let p = u.powered(v).unwrap();
         dip = dip.max(-p.facing.dot(p.r.normalized()).asin().to_degrees());
