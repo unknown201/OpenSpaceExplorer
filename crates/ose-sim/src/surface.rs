@@ -362,6 +362,50 @@ pub fn suspension_force(
         .max(0.0)
 }
 
+/// Which way a craft on wheels drives, world frame, laid flat: a plane along its nose, a rover along its root
+/// part's pointing direction (`Drive::forward`) turned with the body.
+fn drive_ahead(p: &Powered) -> DVec3 {
+    let up = p.r.normalized();
+    let ahead = if p.level {
+        p.facing
+    } else {
+        // as `Drive::direction` lays it out: `forward` along the vessel's x and z (z its top, the roll
+        // reference)
+        let [fx, fz] = p.drive.forward;
+        world(flight::vessel_basis(p), DVec3::new(fx, 0.0, -fz))
+    };
+    let flat = ahead - up * ahead.dot(up);
+    if flat.length() > 1e-6 {
+        flat.normalized()
+    } else {
+        p.drive.direction(p.r)
+    }
+}
+
+/// Rolling or at rest, a craft's drive reads its heading and speed from the body: a plane along its nose, a
+/// rover along its drive direction.
+fn drive_reads_body(p: &mut Powered, body: &Body) {
+    if !(p.landed || p.ground_contact) || p.drive.wheels.is_empty() && !p.level {
+        return;
+    }
+    let ground = p.v - spin(body).cross(p.r);
+    let ahead = drive_ahead(p);
+    // a rover's heading is the way its drive direction points (`Drive::roll_ref` turns it back)
+    let heading = flight::heading_of(p.r, ahead);
+    p.drive.heading_rad = if p.level {
+        heading
+    } else {
+        let [fx, fz] = p.drive.forward;
+        (heading - fx.atan2(fz) + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+    };
+    p.drive.speed_mps = ground.dot(ahead);
+    p.drive.lateral_mps = ground.dot(ahead.cross(p.r.normalized()).normalized());
+    // turning right (clockwise seen from above) is positive
+    if !p.landed {
+        p.drive.yaw_rate_rad_s = -(p.angvel + p.facing * p.roll_rate).dot(p.r.normalized());
+    }
+}
+
 impl Structure {
     /// Prepare water and suspension forces before the common flight integrator.
     pub fn configure_surface(
@@ -648,8 +692,11 @@ impl Structure {
                                 along / gear.suspension_m.max(1e-6),
                                 mass.mass_t,
                                 gravity / ose_data::G0,
-                                // (last step's; a craft just set down on all its gear)
-                                if grounded > 0 { grounded } else { gear_count },
+                                // (last step's; SuspensionLoadBalancer shares the craft by one when no
+                                // wheel was on the ground: a craft just set down sizes its first spring
+                                // for all of it, which sets its spring tweak and leaves the damper there,
+                                // 5 on the Inquisitive Rover's wheels all through strike roverline)
+                                grounded.max(1),
                                 dt,
                             );
                             k * along * cos - d * speed
@@ -697,12 +744,10 @@ impl Structure {
                                 && drive_wheels.len() == p.drive.wheels.len() =>
                         {
                             let up = n;
-                            let ahead = p.facing - up * p.facing.dot(up);
-                            let ahead = if ahead.length() > 1e-6 {
-                                ahead.normalized()
-                            } else {
-                                p.drive.direction(foot)
-                            };
+                            // a plane drives along its nose; a rover (standing, its nose up) along its
+                            // drive direction
+                            let ahead = drive_ahead(p);
+                            let ahead = (ahead - up * ahead.dot(up)).normalized();
                             let right = ahead.cross(up).normalized();
                             let ground = crate::wheels::TyreGround {
                                 throttle: p.drive.throttle.clamp(-1.0, 1.0)
@@ -711,7 +756,12 @@ impl Structure {
                                 brakes: p.drive.brakes,
                                 g: gravity,
                                 gee: gravity / ose_data::G0,
-                                slope_acc: [0.0, 0.0],
+                                // gravity along the ground here, which the tyres hold at a crawl
+                                slope_acc: {
+                                    let vert = p.r.normalized();
+                                    let along = (vert - up * vert.dot(up)) * -gravity;
+                                    [along.dot(ahead), along.dot(right)]
+                                },
                             };
                             let vb = [foot_v.dot(ahead), foot_v.dot(right)];
                             // bottomed out, a gear wheel still carries what its hard stop takes, on its tyre.
@@ -735,8 +785,15 @@ impl Structure {
                     }
                     let force = force + grip;
                     propulsion.environment_force_kn = propulsion.environment_force_kn + force;
+                    // a rover wheel's tyre pushes where its WheelCollider's ray meets the ground (VPP
+                    // applies it at `hit.point`), not at the tyre's foot hung out at full travel below it
+                    let pushed_at = if self.part_ids[i].starts_with("wheel_") {
+                        arm + n * compression
+                    } else {
+                        arm
+                    };
                     propulsion.environment_torque_knm =
-                        propulsion.environment_torque_knm + arm.cross(force);
+                        propulsion.environment_torque_knm + pushed_at.cross(force);
                     if force.length_squared() > 0.0 {
                         self.surface_loads.push(PartForce {
                             part: i,
@@ -747,6 +804,7 @@ impl Structure {
                 }
             }
         }
+        drive_reads_body(p, body);
     }
 
     /// Sweep each part's box corners, then resolve accumulated normal/friction impulses at the contact.
@@ -1139,7 +1197,7 @@ impl Structure {
             let v = velocity - local(frame, up) * velocity.dot(local(frame, up));
             v.length()
         };
-        let stopped = !(p.level && !p.drive.wheels.is_empty())
+        let stopped = p.drive.wheels.is_empty()
             || (along_ground < flight::ROLLING_REST_MPS && p.drive.throttle == 0.0);
         p.landed = out.contact_damage.is_empty()
             && at_rest
@@ -1151,11 +1209,7 @@ impl Structure {
             p.angvel = DVec3::ZERO;
             p.roll_rate = 0.0;
         }
-        // rolling or at rest, a level craft's drive reads its heading and speed from the body
-        if (p.landed || p.ground_contact) && p.level {
-            p.drive.heading_rad = flight::heading_of(p.r, p.facing);
-            p.drive.speed_mps = (p.v - spin(body).cross(p.r)).dot(p.facing);
-        }
+        drive_reads_body(p, body);
         p.crashed = out.crashed;
         if p.crashed {
             p.throttle = 0.0;
