@@ -16875,6 +16875,7 @@ impl App {
             star_pos: g(star),
             body_id: &body.id,
             body_radius: body.radius_m,
+            body_mu: body.mu,
             atmosphere_m: if body.has_atmosphere {
                 body.atmosphere_depth_m
             } else {
