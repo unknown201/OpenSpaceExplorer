@@ -11,13 +11,12 @@ type Row = HashMap<String, String>;
 
 /// Ticks between a stick change in KSP2's trace and its first push on the air (see `fly`).
 const INPUT_LAG_TICKS: usize = 3;
-/// How far each plane may stray (see `report`). The straight-winged plane still pitches up about 5 degrees less
-/// than KSP2's in its pitch pulse (its pitch rate runs ~15% lower for the first 0.4 s, with the same surface
-/// deflections and wing tensors), so it climbs less and keeps more speed: an open gap these limits only hold
-/// from growing. The small plane's 12 degrees of roll come from the fastest part of its roll (~160 deg/s).
-const LIMIT_STRAIGHT: [f64; 6] = [6.0, 4.0, 1.5, 5.5, 11.0, 0.5];
-const LIMIT_SWEPT: [f64; 6] = [1.0, 4.0, 1.0, 0.5, 1.5, 0.2];
-const LIMIT_SMALL: [f64; 6] = [1.0, 13.0, 1.0, 0.5, 1.5, 0.2];
+/// How far each plane may stray (see `report`). The straight-winged plane still pitches up about 4.5 degrees less
+/// than KSP2's in its pitch pulse: its pitch torque matches KSP2's at the stick's onset, then falls off faster as
+/// the plane pitches, so it climbs less and keeps more speed. An open gap these limits only hold from growing.
+const LIMIT_STRAIGHT: [f64; 6] = [5.0, 4.0, 2.0, 5.0, 9.5, 0.5];
+const LIMIT_SWEPT: [f64; 6] = [0.6, 3.0, 0.5, 0.3, 1.0, 0.1];
+const LIMIT_SMALL: [f64; 6] = [0.6, 5.0, 0.5, 0.3, 1.5, 0.1];
 
 fn csv(text: &str) -> Vec<Row> {
     let mut lines = text.lines();

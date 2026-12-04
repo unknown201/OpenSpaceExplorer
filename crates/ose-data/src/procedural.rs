@@ -491,6 +491,8 @@ fn convex_hull(points: &[[f64; 3]]) -> Option<Hull> {
         .iter()
         .copied()
         .filter(|p| p.iter().all(|x| x.is_finite()))
+        // seams repeat a vertex a rounding apart: one copy each, or the near-twins make sliver faces
+        .map(|p| p.map(|x| (x * 1e5).round() / 1e5))
         .collect();
     pts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     pts.dedup();
@@ -499,7 +501,7 @@ fn convex_hull(points: &[[f64; 3]]) -> Option<Hull> {
         .flatten()
         .fold(0.0_f64, |m, x| m.max(x.abs()))
         .max(1e-9);
-    let eps = 1e-9 * scale;
+    let eps = 1e-7 * scale;
     // a starting tetrahedron from the extremes
     let a = 0;
     let b = (0..pts.len())
@@ -523,29 +525,65 @@ fn convex_hull(points: &[[f64; 3]]) -> Option<Hull> {
     } else {
         vec![[a, c, b], [a, b, d], [b, c, d], [c, a, d]]
     };
-    let above = |f: &[usize; 3], p: [f64; 3], pts: &[[f64; 3]]| {
+    // how far `p` stands outside face `f` (negative inside)
+    let height = |f: &[usize; 3], p: [f64; 3]| {
         let n = cross(sub(pts[f[1]], pts[f[0]]), sub(pts[f[2]], pts[f[0]]));
         let l = len(n);
-        l > 0.0 && dot(n, sub(p, pts[f[0]])) > eps * l
+        if l > 0.0 {
+            dot(n, sub(p, pts[f[0]])) / l
+        } else {
+            f64::NEG_INFINITY
+        }
     };
-    for i in 0..pts.len() {
-        if i == a || i == b || i == c || i == d {
-            continue;
+    // Quickhull: every face keeps the points outside it; the farthest of them joins the hull next, so no
+    // point a hair off a face ever does (those slivers break the hull's winding)
+    let assign = |faces: &[[usize; 3]], outside: &mut Vec<Vec<usize>>, candidates: &[usize]| {
+        for &i in candidates {
+            if let Some(k) = (0..faces.len()).find(|&k| height(&faces[k], pts[i]) > eps) {
+                outside[k].push(i);
+            }
         }
-        let p = pts[i];
-        let (seen, kept): (Vec<[usize; 3]>, Vec<[usize; 3]>) =
-            faces.iter().partition(|f| above(f, p, &pts));
-        if seen.is_empty() {
-            continue;
-        }
-        let edges: std::collections::HashSet<(usize, usize)> = seen
+    };
+    let mut outside = vec![Vec::new(); faces.len()];
+    let rest: Vec<usize> = (0..pts.len())
+        .filter(|i| ![a, b, c, d].contains(i))
+        .collect();
+    assign(&faces, &mut outside, &rest);
+    while let Some(k) = (0..faces.len()).find(|&k| !outside[k].is_empty()) {
+        let apex = *outside[k]
             .iter()
-            .flat_map(|f| [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])])
+            .max_by(|&&i, &&j| height(&faces[k], pts[i]).total_cmp(&height(&faces[k], pts[j])))?;
+        let p = pts[apex];
+        let seen: Vec<bool> = faces.iter().map(|f| height(f, p) > eps).collect();
+        let edges: std::collections::HashSet<(usize, usize)> = faces
+            .iter()
+            .zip(&seen)
+            .filter(|(_, s)| **s)
+            .flat_map(|(f, _)| [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])])
             .collect();
-        faces = kept;
+        let mut orphans = Vec::new();
+        let mut kept = Vec::new();
+        let mut kept_outside = Vec::new();
+        for ((f, o), s) in faces.iter().zip(outside).zip(&seen) {
+            if *s {
+                orphans.extend(o.into_iter().filter(|&i| i != apex));
+            } else {
+                kept.push(*f);
+                kept_outside.push(o);
+            }
+        }
+        let first_new = kept.len();
         for &(u, v) in &edges {
             if !edges.contains(&(v, u)) {
-                faces.push([u, v, i]);
+                kept.push([u, v, apex]);
+                kept_outside.push(Vec::new());
+            }
+        }
+        faces = kept;
+        outside = kept_outside;
+        for i in orphans {
+            if let Some(k) = (first_new..faces.len()).find(|&k| height(&faces[k], pts[i]) > eps) {
+                outside[k].push(i);
             }
         }
     }
@@ -1345,6 +1383,46 @@ pub fn flight(part_id: &str, shape: &WingShape, mirrored: bool) -> Option<PartFl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box's corners, its faces' many near-coplanar points (a fine grid, each a rounding off its face) and
+    /// points inside: the hull is the box, so its tensor is the box's.
+    #[test]
+    fn a_hull_full_of_coplanar_points_is_the_box_they_sit_on() {
+        let (sx, sy, sz) = (0.25, 8.0, 10.0);
+        let mut points = Vec::new();
+        for i in 0..=20 {
+            for j in 0..=20 {
+                let (u, v) = (i as f64 / 20.0, j as f64 / 20.0);
+                let wobble = 1e-9 * ((i * 7 + j * 13) % 5) as f64;
+                for side in [0.0, 1.0] {
+                    points.push([side * sx + wobble, u * sy, v * sz]);
+                    points.push([u * sx, side * sy - wobble, v * sz]);
+                    points.push([u * sx, v * sy, side * sz + wobble]);
+                }
+                points.push([0.5 * sx, u * sy * 0.9 + 0.1, v * sz * 0.9 + 0.1]);
+            }
+        }
+        let centre = [sx / 2.0, sy / 2.0, sz / 2.0];
+        let t = hull_inertia_per_t(&points, centre).unwrap();
+        let want = [
+            (sy * sy + sz * sz) / 12.0,
+            (sx * sx + sz * sz) / 12.0,
+            (sx * sx + sy * sy) / 12.0,
+        ];
+        for k in 0..3 {
+            assert!(
+                (t[k][k] - want[k]).abs() < 1e-3 * want[k],
+                "{k}: {} vs {}",
+                t[k][k],
+                want[k]
+            );
+            for j in 0..3 {
+                if j != k {
+                    assert!(t[k][j].abs() < 1e-6, "off-diagonal {k}{j}: {}", t[k][j]);
+                }
+            }
+        }
+    }
 
     fn shape(values: &[(&str, f64)]) -> WingShape {
         WingShape {
