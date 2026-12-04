@@ -243,6 +243,9 @@ pub struct Structure {
     /// Each part's electric charge use and production, and crew capacity.
     pub electric: Vec<ose_data::Electric>,
     pub crew: Vec<u32>,
+    /// Each command part's `Data_Command.minimumCrew` (None for parts without `Module_Command`): the
+    /// Kerbals it needs to give control, and those KSP2 seats in it at launch.
+    pub(crate) command_min_crew: Vec<Option<u32>>,
     /// Each part's crash tolerance, m/s.
     pub crash_tolerance: Vec<f64>,
     /// Parts under the sea surface after the last surface step, and those that struck the water this
@@ -964,6 +967,19 @@ impl Structure {
         let crew = (0..n)
             .map(|i| def_of(i).map(|d| d.crew_capacity).unwrap_or(0))
             .collect();
+        let command_min_crew = (0..n)
+            .map(|i| {
+                def_of(i)
+                    .filter(|d| {
+                        d.module_names
+                            .iter()
+                            .any(|m| m == "PartComponentModule_Command")
+                    })
+                    // the stock crewed command parts need one Kerbal, probe cores none (the catalog
+                    // keeps no Data_Command; KSP2 seats one in a crewed pod at launch)
+                    .map(|d| d.crew_capacity.min(1))
+            })
+            .collect();
         let experiments = (0..n)
             .flat_map(|i| {
                 def_of(i)
@@ -1197,6 +1213,7 @@ impl Structure {
             electric,
             antenna_deployable,
             crew,
+            command_min_crew,
             experiments,
             part_ids: craft.parts.iter().map(|p| p.part_id.clone()).collect(),
             part_guids: craft.parts.iter().map(|p| p.guid.clone()).collect(),

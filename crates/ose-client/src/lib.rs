@@ -11011,7 +11011,30 @@ impl App {
         } else {
             &[]
         };
-        training::fill_crew(picks, self.craft_seats(id), &self.roster)
+        training::fill_crew(
+            picks,
+            self.craft_seats(id),
+            self.craft_auto_seat(id),
+            &self.roster,
+        )
+    }
+
+    /// The seat KSP2's launch fills when nobody chose a crew (`VesselComponent.AutoPopulateCrewPartIfNeeded`,
+    /// as the server's `crew_vessel`): the first seat of the craft's first command part, when that part has
+    /// seats (a probe core first means nobody).
+    fn craft_auto_seat(&self, id: u64) -> Option<usize> {
+        let doc = self.craft_docs.get(&id)?;
+        let mut seat = 0;
+        for p in &doc.parts {
+            let Some(cp) = self.catalog.get(&p.part_id) else {
+                continue;
+            };
+            if cp.modules.iter().any(|m| m == "Command") {
+                return (cp.crew_capacity > 0).then_some(seat);
+            }
+            seat += cp.crew_capacity as usize;
+        }
+        None
     }
 
     fn render_crafts(&self) {

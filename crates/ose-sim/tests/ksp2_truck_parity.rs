@@ -110,3 +110,16 @@ fn the_trucks_wheel_motors_draw_charge_as_ksp2s_do_and_it_drives_on_after_brakin
     assert!(p.drive.powered > 0.5, "its motors still have charge");
     assert!(speed(&u) > 1.0, "it drives on: {:.2} m/s", speed(&u));
 }
+
+#[test]
+fn the_truck_launches_with_ksp2s_one_kerbal_and_weighs_what_ksp2s_did() {
+    // KSP2's truck on Runway_1 (reference\ksp2-strike-truck bodies.csv): 12.695 t, its dry and stored mass
+    // without the physicsless parts (RCS blocks, struts, antennas) and one 0.095 t Kerbal. KSP2's launch
+    // seats only the first command part's minimum crew; ours filled all three seats (12.885 t).
+    let (u, v, _) = on_flat_ground();
+    let crew = u.crew(v);
+    assert_eq!(crew.len(), 1, "{crew:?}");
+    let mass = u.structure(v).unwrap().flight_mass_t();
+    println!("truck {mass:.4} t (KSP2 12.695)");
+    assert!((mass - 12.695).abs() < 0.002, "{mass}");
+}
