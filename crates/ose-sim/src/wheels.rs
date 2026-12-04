@@ -2,7 +2,8 @@
 //! `KSPWheelController` (`Module_WheelBase`, `Module_WheelMotor`, `Module_WheelSteering`,
 //! `Module_WheelBrakes`): the motor turns the wheel, the wheel's spin against the ground speed is the tyre
 //! slip, and the tyre pushes the craft with a friction force that grows with slip (VPP `TireFriction`,
-//! the Linear model with the part's adherent/peak/limit points scaled by `GeeBias`). The craft moves as one
+//! the Smooth curve through the part's peak/limit points scaled by `GeeBias`, with VPP's default adherent
+//! slip, as KSP2 leaves it; see `Friction`). The craft moves as one
 //! rigid body on the ground plane: speed along and across its drive direction and a yaw rate.
 //!
 //! Ported behaviour, per wheel and fixed step (50 Hz, 8 wheel substeps as `ActiveSubsteps`):
@@ -57,15 +58,45 @@ pub struct WheelState {
     pub velocity_mps: [f64; 2],
 }
 
-/// VPP `TireFriction` with the Linear curve as `Module_WheelBase.ApplyGeeBias`/`UpdateFriction` set it up.
+/// VPP `TireFriction` as KSP2 actually runs it. `KSPWheelController` is added at run time with a fresh
+/// `TireFriction`, whose constructor builds the curve object for its default model (Smooth) from VPP's
+/// default settings. `Module_WheelBase` then sets `model = Linear` and the part's peak and limit, but never
+/// calls `SetupFrictionCurves` again, so the curve stays Smooth: the part's points are read live by
+/// `SmoothFriction.EvaluateForce`, while its adherent slip stays the one found from the defaults
+/// (adherent friction 0.95, peak (1.5, 1.1)). Replaying KSP2's own wheel inputs (ksp2-strike-roverline-vpp)
+/// through this reproduces its tyre forces to within 1%; the Linear curve with the part's adherent
+/// friction pushes 45-80% harder.
 struct Friction {
     adherent_slip: f64,
     peak: (f64, f64),
     limit: (f64, f64),
 }
 
+/// `SmoothFriction`'s adherent slip from VPP's default settings: where `TangentLerp(0, 0, 1.5, 1.1, 0.9, 0, s)`
+/// reaches 0.95 (`CurveBase.FindValue`, in single precision).
+const SMOOTH_DEFAULT_ADHERENT_SLIP: f64 = 0.800_227_344;
+
+/// `MathUtility.TangentLerp`.
+fn tangent_lerp(x0: f64, y0: f64, x1: f64, y1: f64, a: f64, b: f64, x: f64) -> f64 {
+    let n = y1 - y0;
+    let t = (x - x0) / (x1 - x0);
+    let (t2, t3) = (t * t, t * t * t);
+    y0 * (2.0 * t3 - 3.0 * t2 + 1.0)
+        + y1 * (-2.0 * t3 + 3.0 * t2)
+        + 3.0 * n * a * (t3 - 2.0 * t2 + t)
+        + 3.0 * n * b * (t3 - t2)
+}
+
+/// `MathUtility.CubicLerp`.
+fn cubic_lerp(x0: f64, y0: f64, x1: f64, y1: f64, x: f64) -> f64 {
+    let t = (x - x0) / (x1 - x0);
+    let (t2, t3) = (t * t, t * t * t);
+    y0 * (2.0 * t3 - 3.0 * t2 + 1.0) + y1 * (-2.0 * t3 + 3.0 * t2)
+}
+
 impl Friction {
     fn new(d: &WheelDynamics, gee: f64) -> Self {
+        // Module_WheelBase.ApplyGeeBias/UpdateFriction on the live settings
         let multiplier = (gee * d.gee_bias + 0.4).clamp(0.4, 10.0);
         // TireFriction.Settings.ApplyAPLConstraints
         let peak_x = d.peak_slip_mps.max(0.01);
@@ -74,27 +105,21 @@ impl Friction {
             d.limit_slip_mps.max(peak_x),
             (d.friction_limit * multiplier).max(0.0),
         );
-        let adherent = (d.friction_adherent * multiplier).max(0.0);
-        let adherent_slip = if peak.1 > 0.01 {
-            (adherent * peak.0 / peak.1).min(peak.0)
-        } else {
-            peak.0
-        };
         Friction {
-            adherent_slip,
+            adherent_slip: SMOOTH_DEFAULT_ADHERENT_SLIP,
             peak,
             limit,
         }
     }
 
-    /// `LinealFriction.EvaluateForce`: the force at slip speed `s`, kN.
+    /// `SmoothFriction.EvaluateForce`: the force at slip speed `s`, kN.
     fn force(&self, s: f64, load: f64) -> f64 {
         let (px, py) = self.peak;
         let (lx, ly) = self.limit;
         load * if s < px {
-            s * py / px
+            tangent_lerp(0.0, 0.0, px, py, 0.9, 0.0, s)
         } else if s < lx {
-            py + (ly - py) * (s - px) / (lx - px)
+            cubic_lerp(px, py, lx, ly, s)
         } else {
             ly
         }
@@ -704,7 +729,7 @@ mod tests {
     }
 
     #[test]
-    fn rover_tyre_friction_follows_the_linear_curve_scaled_for_kerbin() {
+    fn rover_tyre_friction_follows_ksp2s_smooth_curve_scaled_for_kerbin() {
         let d = WheelDynamics {
             friction_adherent: 0.3,
             peak_slip_mps: 3.0,
@@ -714,11 +739,24 @@ mod tests {
             ..Default::default()
         };
         let f = Friction::new(&d, 1.0);
-        // GeeBias 1.6 at 1 g doubles the coefficients
+        // GeeBias 1.6 at 1 g doubles the coefficients: the peak and the limit are the part's
         assert!((f.force(3.0, 1.0) - 3.0).abs() < 1e-12);
-        assert!((f.force(1.5, 1.0) - 1.5).abs() < 1e-12);
         assert!((f.force(10.0, 1.0) - 2.6).abs() < 1e-12);
-        assert!((f.adherent_slip - 0.6).abs() < 1e-12);
+        // the Smooth curve leaves zero at 0.9 of the straight line's slope and flattens into the peak, so
+        // halfway there it is well above the line's 1.5
+        assert!(
+            (f.force(1.5, 1.0) - 2.5125).abs() < 1e-9,
+            "{}",
+            f.force(1.5, 1.0)
+        );
+        // and eases from the peak to the limit
+        assert!(
+            (f.force(4.5, 1.0) - 2.8).abs() < 1e-9,
+            "{}",
+            f.force(4.5, 1.0)
+        );
+        // the adherent slip is VPP's default one, whatever the part's adherent friction
+        assert!((f.adherent_slip - 0.8002).abs() < 1e-3);
         assert_eq!(f.adherent(MAX_ADHERENT_SPEED), 0.0);
     }
 
@@ -775,5 +813,92 @@ mod tests {
         // brakes at half strength
         wheel.brake_share = Some(0.5);
         assert!((first_drive(&mut wheel, 1.0, true).1 - 0.5).abs() < 1e-9);
+    }
+
+    /// KSP2's own wheel inputs, every half second of the Inquisitive Rover's straight run at half throttle
+    /// (reference ksp2-strike-roverline-vpp, the `Vpp` columns of taxi-wheels.csv, wheels 6 and 12 ahead
+    /// and 8 behind): rear (1) or not (0), the spin at the start of the step, rad/s, the contact velocity
+    /// (sideways, forward), m/s, the load, kN, the drive torque, kN·m, and the forward tyre force KSP2
+    /// applied (smoothed), kN.
+    const KSP2_ROVER_WHEEL_STEPS: [(u8, f64, f64, f64, f64, f64, f64); 36] = [
+        (0, 8.37249, 0.00079, 1.35633, 1.2527, 0.06500, 0.13587),
+        (1, 8.37254, -0.00111, 1.35634, 2.5930, 0.06500, 0.08400),
+        (0, 8.37779, 0.00282, 1.35717, 0.9677, 0.06500, 0.13569),
+        (0, 10.84005, 0.00070, 1.74977, 1.3031, 0.06000, 0.12383),
+        (1, 10.84005, -0.00127, 1.74978, 2.5272, 0.06000, 0.07685),
+        (0, 10.84548, 0.00279, 1.75063, 1.0336, 0.06000, 0.12389),
+        (0, 13.06886, 0.00043, 2.10513, 1.2367, 0.05500, 0.11065),
+        (1, 13.06873, -0.00145, 2.10514, 2.4034, 0.05500, 0.06762),
+        (0, 13.07412, 0.00245, 2.10595, 1.0483, 0.05000, 0.10372),
+        (0, 15.10396, 0.00018, 2.42978, 1.2717, 0.05000, 0.09824),
+        (1, 15.10416, -0.00162, 2.42978, 2.2512, 0.05000, 0.05916),
+        (0, 15.10896, 0.00209, 2.43060, 1.1579, 0.05000, 0.09810),
+        (0, 17.12599, 0.00016, 2.75330, 1.2409, 0.05000, 0.09863),
+        (1, 17.12606, -0.00163, 2.75329, 2.2522, 0.05000, 0.05961),
+        (0, 17.13069, 0.00207, 2.75410, 1.1487, 0.05000, 0.09858),
+        (0, 19.14365, 0.00027, 3.07566, 1.2368, 0.05000, 0.10055),
+        (1, 19.14347, -0.00154, 3.07571, 2.3110, 0.05000, 0.06125),
+        (0, 19.14805, 0.00218, 3.07655, 1.0614, 0.05000, 0.10009),
+        (0, 21.15212, 0.00004, 3.39739, 1.2420, 0.05000, 0.10021),
+        (1, 21.15213, -0.00176, 3.39744, 2.3082, 0.05000, 0.06099),
+        (0, 21.15749, 0.00196, 3.39824, 1.0869, 0.05000, 0.10006),
+        (0, 23.17058, -0.00020, 3.72036, 1.1867, 0.05000, 0.09723),
+        (1, 23.17066, -0.00209, 3.72037, 2.3267, 0.05000, 0.06977),
+        (0, 23.17585, 0.00183, 3.72120, 1.0865, 0.05000, 0.09802),
+        (0, 25.07979, 0.00001, 4.02468, 1.2206, 0.04500, 0.08562),
+        (1, 25.08014, -0.00209, 4.02467, 2.3483, 0.04500, 0.06445),
+        (0, 25.08561, 0.00226, 4.02561, 1.0973, 0.04500, 0.08694),
+        (0, 27.01420, -0.00014, 4.33483, 1.2083, 0.04500, 0.07978),
+        (1, 27.01422, -0.00287, 4.33475, 2.2876, 0.04500, 0.07008),
+        (0, 27.02169, 0.00277, 4.33597, 1.0264, 0.04500, 0.10157),
+        (0, 29.01784, -0.00043, 4.65593, 1.2127, 0.04500, 0.09826),
+        (1, 29.01793, -0.00308, 4.65584, 2.2626, 0.04500, 0.06444),
+        (0, 29.02588, 0.00241, 4.65701, 1.0984, 0.04500, 0.09982),
+        (0, 30.94317, -0.00019, 4.96240, 1.2689, 0.04000, 0.08946),
+        (1, 30.94362, -0.00253, 4.96238, 2.3268, 0.04000, 0.05811),
+        (0, 30.95028, 0.00230, 4.96352, 1.0888, 0.04000, 0.08939),
+    ];
+
+    #[test]
+    fn rover_tyres_push_as_hard_as_ksp2s_from_the_same_wheel_inputs() {
+        // the friction KSP2 really uses: with the Linear curve and the part's adherent friction these wheels
+        // pushed 0.15 kN ahead and 0.12 kN behind, against KSP2's 0.10 and 0.065
+        let d = WheelDynamics {
+            mass_t: 0.04,
+            friction_adherent: 0.3,
+            peak_slip_mps: 3.0,
+            friction_peak: 1.5,
+            limit_slip_mps: 6.0,
+            friction_limit: 1.3,
+            gee_bias: 1.6,
+            ..Default::default()
+        };
+        let friction = Friction::new(&d, 1.0);
+        let mut sums = [[0.0; 2]; 2];
+        for (rear, spin, vx, vy, load, drive, ksp2) in KSP2_ROVER_WHEEL_STEPS {
+            let tyre = Tyre {
+                friction: &friction,
+                load,
+                radius: 0.16,
+                inertia: MIN_WHEEL_INERTIA,
+                velocity: [vx, vy],
+                // VehicleBase.CalculateLocalFrame: half the stopping impulse of the wheel's load
+                external: [
+                    -0.5 * load / 9.81 * vx / WHEEL_DT,
+                    -0.5 * load / 9.81 * vy / WHEEL_DT,
+                ],
+            };
+            let (force, after) = tyre.frame(spin, drive, 0.0, WHEEL_DT);
+            // the wheel rolls with the ground, as KSP2's did
+            assert!((after * 0.16 - vy).abs() < 0.01, "{after} {vy}");
+            sums[rear as usize][0] += force[1];
+            sums[rear as usize][1] += ksp2;
+        }
+        for [ours, ksp2] in sums {
+            assert!(
+                (ours / ksp2 - 1.0).abs() < 0.05,
+                "{ours} against KSP2's {ksp2}"
+            );
+        }
     }
 }

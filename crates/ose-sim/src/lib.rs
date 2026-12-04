@@ -5012,17 +5012,20 @@ mod tests {
         };
         // KSP2 v0.2.2, same craft and schedule (reference/ksp2-run8-rover): its light wheels spin up slowly
         // (the 0.01 t·m² least wheel inertia) and the motor torque curve, rounded to 0.01 kN·m, runs out
-        // near 10 m/s
-        for (t, ksp2) in [
-            (2.0, 1.78),
-            (3.0, 3.32),
-            (5.0, 5.89),
-            (8.0, 7.79),
-            (16.0, 9.83),
+        // near 10 m/s. The trace's srf_speed reads 0.38 m/s standing still, so these are its velocity less
+        // the one it read at rest (1.78 m/s srf_speed at 2 s is 1.40). One second into the drive KSP2's speed
+        // climbs 0.17 m/s every 0.1 s and the trace's own timing is good to about that, so that point is held
+        // to 0.2 m/s; the rest to 5%
+        for (t, ksp2, within) in [
+            (2.0, 1.40, 0.2),
+            (3.0, 2.94, 0.05 * 2.94),
+            (5.0, 5.51, 0.05 * 5.51),
+            (8.0, 7.41, 0.05 * 7.41),
+            (16.0, 9.44, 0.05 * 9.44),
         ] {
             let speed = at(t).1;
             assert!(
-                (speed - ksp2).abs() < 0.1 * ksp2,
+                (speed - ksp2).abs() < within,
                 "{speed:.2} m/s at {t} s, KSP2 {ksp2}"
             );
         }

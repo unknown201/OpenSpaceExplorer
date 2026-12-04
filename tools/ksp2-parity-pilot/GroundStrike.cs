@@ -74,6 +74,23 @@ namespace OpenSpaceExplorer.Validation
                 + "," + F(SuspensionBoost != null ? (float)SuspensionBoost.GetValue(su) : -1);
         }
 
+        // The wheel as VehiclePhysics runs it (Module_WheelBase.Wheel, a KSPWheelController): spin, rad/s; the contact's
+        // velocity (sideways, forward), m/s; the tyre force (sideways, forward), kN, before smoothing is applied to
+        // the next; the force that would stop the contact (externalTireForce); the suspension load, kN; the steer
+        // angle, degrees; and the slewed drive state and its torque limit.
+        static string Vpp(WheelCollider wc)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            string F(double x) => x.ToString("R", inv);
+            var wb = wc.GetComponentInParent<Module_WheelBase>();
+            var w = wb != null ? wb.Wheel : null;
+            if (w == null) return ",,,,,,,,,,,";
+            var s = w.currentState;
+            return string.Join(",", new[] { F(s.angularVelocity), F(s.localWheelVelocity.x), F(s.localWheelVelocity.y),
+                F(s.tireForce.x), F(s.tireForce.y), F(s.externalTireForce.x), F(s.externalTireForce.y), F(s.suspensionLoad),
+                F(s.steerAngle), F(w.DriveState), F(w.MaxDriveTorque), s.grounded ? "1" : "0" });
+        }
+
         static IEnumerable<(int, WheelCollider)> Wheels(VesselComponent v)
         {
             foreach (var (i, _, frame) in Parts(v))
@@ -359,7 +376,7 @@ namespace OpenSpaceExplorer.Validation
                     if (mode == "taxi" || mode == "truck" || mode == "rover" || mode == "roverline")
                     {
                         ww = new StreamWriter(Path.Combine(dir, "out", "taxi-wheels.csv"), false);
-                        ww.WriteLine("t,phase,index,wheel,grounded,load_n,forward_slip,sideways_slip,rpm,motor_torque,brake_torque,steer_deg,travel_m,suspension_m,radius_m,throttle,wheel_steer,brakes,thrust_kn,ec_units,drive_input,max_drive_torque,res_fraction,motor_state,spring,damper,target_position,sprung_mass,sprung_mass_gravity,susp_compression,auto_boost,spring_tweak,module_spring,boost");
+                        ww.WriteLine("t,phase,index,wheel,grounded,load_n,forward_slip,sideways_slip,rpm,motor_torque,brake_torque,steer_deg,travel_m,suspension_m,radius_m,throttle,wheel_steer,brakes,thrust_kn,ec_units,drive_input,max_drive_torque,res_fraction,motor_state,spring,damper,target_position,sprung_mass,sprung_mass_gravity,susp_compression,auto_boost,spring_tweak,module_spring,boost,vpp_spin,vpp_vx,vpp_vy,vpp_fx,vpp_fy,vpp_ext_x,vpp_ext_y,vpp_load,vpp_steer_deg,vpp_drive_state,vpp_max_drive_torque,vpp_grounded");
                     }
                     pw.WriteLine("t,lost_id");
                     double last = double.NegativeInfinity;
@@ -414,7 +431,7 @@ namespace OpenSpaceExplorer.Validation
                                 ww.WriteLine(string.Join(",", new[] { F(t), phase, i.ToString(Inv), wc.name, grounded ? "1" : "0",
                                     F(grounded ? hit.force : 0), F(grounded ? hit.forwardSlip : 0), F(grounded ? hit.sidewaysSlip : 0), F(wc.rpm),
                                     F(wc.motorTorque), F(wc.brakeTorque), F(wc.steerAngle), F((top - pos).magnitude), F(wc.suspensionDistance), F(wc.radius),
-                                    F(v.flightCtrlState.mainThrottle), F(v.flightCtrlState.wheelSteer), brakes, F(thrust), F(ec), motor, Spring(wc) }));
+                                    F(v.flightCtrlState.mainThrottle), F(v.flightCtrlState.wheelSteer), brakes, F(thrust), F(ec), motor, Spring(wc), Vpp(wc) }));
                             }
                         }
                     }
