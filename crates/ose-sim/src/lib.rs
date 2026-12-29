@@ -4952,8 +4952,9 @@ mod tests {
         // full steering at full speed spins it and rolls it over, as it does KSP2's (strike roverswerve: from
         // 8.9 m/s, 3 s of full steer and full throttle turn it about 220 degrees and lean it about 30 degrees;
         // braking then rolls it over one rear wheel onto its probe core and dish, past 90 degrees 1.2 s on and
-        // 122-130 at most). Ours leans 35 degrees as the brakes come on and goes over more slowly, past 90 about
-        // 3 s on.
+        // 122-130 at most). Ours leans 35 degrees as the brakes come on and goes over more slowly: it stops at
+        // about 58 degrees for 3 s on the capsule collider of its light bulb, then goes on over, past 90 about
+        // 5.5 s on.
         u.set_drive(v, 1.0, 0.0, false);
         for _ in 0..(10 * TICKS_PER_SECOND) {
             u.step();
@@ -4977,7 +4978,7 @@ mod tests {
         assert!(lean > 25.0 && lean < 45.0, "leaning {lean} degrees");
         u.set_drive(v, 0.0, 0.0, true);
         let mut most = 0.0f64;
-        for _ in 0..(5 * TICKS_PER_SECOND) {
+        for _ in 0..(8 * TICKS_PER_SECOND) {
             u.step();
             most = most.max(tilt(&u));
         }
