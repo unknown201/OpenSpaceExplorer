@@ -37,7 +37,7 @@ impl FlightLog {
 }
 
 /// The last vessel destroyed on impact: its highest altitude and the body it hit.
-#[derive(Resource, Clone, Debug, Default, PartialEq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LastDestroyed {
     pub max_ground_altitude_m: f64,
     pub body: String,

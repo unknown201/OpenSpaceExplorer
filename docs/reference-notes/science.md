@@ -58,3 +58,8 @@ measurements are in [the services audit](services-live-parity.md). Packet timing
 transmitter power interruptions, `TierToUnlock` gating and the original's flavour
 texts remain gaps. Experiment-specific deployment presentation is separate from
 generic part deployment animation.
+
+The [combined Exploration audit](exploration-journey.md) compares authored data,
+checks interruption/reload behavior, and documents fixes for mission history,
+EVA boarding reports and the restored inventory (protocol 93). Experiment-specific
+deployment presentation and `TierToUnlock` runtime gating remain outside that audit.

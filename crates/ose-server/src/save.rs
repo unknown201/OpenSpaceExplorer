@@ -50,6 +50,9 @@ pub struct SavedVessel {
     pub parts: Option<ose_sim::docking::SavedParts>,
     #[serde(default)]
     pub crew: Vec<(usize, String)>,
+    /// Mission facts that must survive a reload between ascent and touchdown.
+    #[serde(default)]
+    pub flight_log: Option<ose_sim::missions::FlightLog>,
     #[serde(default)]
     pub docked: Vec<(usize, usize)>,
     /// A Kerbal on EVA (their name) or a planted flag (who planted it).
@@ -177,6 +180,9 @@ pub struct SaveFile {
     /// when saved.
     #[serde(default)]
     pub timelines: Option<ose_sim::timelines::SavedTimelines>,
+    /// A destroyed craft may still satisfy the current mission's return branch.
+    #[serde(default)]
+    pub last_destroyed: ose_sim::missions::LastDestroyed,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -223,6 +229,7 @@ pub fn capture(
                 craft: u.current_craft(e),
                 parts: u.saved_parts(e),
                 crew: u.crew(e),
+                flight_log: u.flight_log(e).cloned(),
                 docked: u.docked_links(e),
                 eva: u.eva_kerbal(e).map(|k| k.name.clone()),
                 eva_carrying_flag: u.eva_kerbal(e).is_none_or(|k| k.carrying_flag),
@@ -265,6 +272,7 @@ pub fn capture(
         crafts: crafts.to_vec(),
         shelf: Vec::new(),
         timelines: u.saved_timelines(),
+        last_destroyed: u.last_destroyed(),
     }
 }
 
@@ -303,6 +311,7 @@ pub fn restore(
             .map(|r| r.report.clone()),
     );
     u.set_warp(save.warp);
+    u.world.insert_resource(save.last_destroyed.clone());
     let mut registry = Vec::new();
     for v in &save.vessels {
         let debris = v.debris
@@ -315,6 +324,9 @@ pub fn restore(
         let e = u.spawn_vessel_with_elements(&v.name, body, v.elements);
         if debris {
             u.world.entity_mut(e).insert(ose_sim::vessels::Debris);
+        }
+        if let Some(log) = &v.flight_log {
+            u.world.entity_mut(e).insert(log.clone());
         }
         if let Some(f) = &v.flight {
             u.set_powered(e, f.clone());
@@ -560,6 +572,43 @@ mod tests {
     }
 
     #[test]
+    fn mission_flight_history_survives_save_restore() {
+        let mut f = ServiceFixture::new();
+        let history = ose_sim::missions::FlightLog {
+            max_ground_altitude_m: 100_001.,
+            landed_on: vec!["Kerbin".into()],
+            activated_parts: vec!["pod_1v_conical_crew".into()],
+            events: vec![(
+                f.u.tick().0,
+                ose_data::missions::MissionEvent::LandedAfterFlight,
+            )],
+        };
+        f.u.world.entity_mut(f.vessel).insert(history.clone());
+        let destroyed = ose_sim::missions::LastDestroyed {
+            max_ground_altitude_m: 15_000.,
+            body: "Kerbin".into(),
+        };
+        f.u.world.insert_resource(destroyed.clone());
+        let saved = capture(&f.u, &[(f.vessel, 42, Some(1))], &Campaign::default(), &[]);
+        let saved: SaveFile =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        let (u, entries) = f.restore(&saved);
+        assert_eq!(u.flight_log(entries[0].0), Some(&history));
+        assert_eq!(u.last_destroyed(), destroyed);
+        // Added fields are optional in existing version-2 saves.
+        let mut legacy = serde_json::to_value(saved).unwrap();
+        legacy.as_object_mut().unwrap().remove("last_destroyed");
+        legacy["vessels"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("flight_log");
+        let legacy: SaveFile = serde_json::from_value(legacy).unwrap();
+        let (u, entries) = f.restore(&legacy);
+        assert_eq!(u.flight_log(entries[0].0), None);
+        assert_eq!(u.last_destroyed(), Default::default());
+    }
+
+    #[test]
     fn services_save_retains_partial_transmission_and_completed_delivery() {
         let mut f = ServiceFixture::new();
         let e = f.vessel;
@@ -762,6 +811,7 @@ mod tests {
             campaign: Campaign::default(),
             shelf: Vec::new(),
             timelines: None,
+            last_destroyed: Default::default(),
         };
         save.shelf.push(ShelvedCampaign {
             id: "old".into(),

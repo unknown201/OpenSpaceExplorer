@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// A camera's forward and up, unit vectors (x, y, z).
 pub type CameraAxes = ((f32, f32, f32), (f32, f32, f32));
-pub const PROTOCOL_VERSION: u16 = 92;
+pub const PROTOCOL_VERSION: u16 = 93;
 /// Trajectory messages per second the server streams for each vessel.
 pub const TRAJECTORY_HZ: u32 = 1;
 /// Snapshots per second the server streams to each client.
@@ -535,6 +535,11 @@ pub enum ClientMessage {
     /// `MapUISelectableEntry`), wherever it is, with no recovery. Answers `FlightAck` (protocol 84).
     /// Last, so the variants before it keep their postcard discriminants.
     DestroyVessel {
+        vessel: u64,
+    },
+    /// Read stored reports and experiment progress without starting experiments.
+    /// Answers `ScienceReports`; used on vessel selection and reload (protocol 93).
+    ScienceInventory {
         vessel: u64,
     },
 }

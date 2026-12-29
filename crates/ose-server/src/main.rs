@@ -14,6 +14,8 @@ mod campaigns;
 mod colonies;
 mod crew_docking;
 mod diagnostics;
+#[cfg(test)]
+mod exploration_journey;
 mod interest;
 mod otp;
 mod packages;
@@ -2772,7 +2774,8 @@ fn crew_request(s: &Shared, player_id: u64, msg: ClientMessage) -> ServerMessage
 fn science_request(s: &Shared, player_id: u64, msg: ClientMessage) -> Vec<ServerMessage> {
     let state = |s: &Shared| s.science.state(&s.campaign.lock().expect("campaign lock"));
     match msg {
-        ClientMessage::RunExperiments { vessel } => {
+        ClientMessage::RunExperiments { vessel } | ClientMessage::ScienceInventory { vessel } => {
+            let run = matches!(msg, ClientMessage::RunExperiments { .. });
             let Some(e) = owned_vessel(s, vessel, player_id) else {
                 return vec![ServerMessage::ScienceReports {
                     vessel,
@@ -2785,7 +2788,11 @@ fn science_request(s: &Shared, player_id: u64, msg: ClientMessage) -> Vec<Server
             };
             let mut u = s.universe.lock().expect("sim lock");
             let located = u.science_location(e).is_some();
-            let out = u.run_experiments(e);
+            let out = if run {
+                u.run_experiments(e)
+            } else {
+                Default::default()
+            };
             vec![ServerMessage::ScienceReports {
                 vessel,
                 new: out.reports.iter().map(science::report_info).collect(),
@@ -2803,7 +2810,7 @@ fn science_request(s: &Shared, player_id: u64, msg: ClientMessage) -> Vec<Server
                     .iter()
                     .map(science::report_info)
                     .collect(),
-                reason: (!located).then(|| "no science here".to_string()),
+                reason: (run && !located).then(|| "no science here".to_string()),
                 running: u
                     .running_experiments(e)
                     .iter()
@@ -4509,6 +4516,7 @@ fn handle_message(
         }
         Ok(
             msg @ (ClientMessage::RunExperiments { .. }
+            | ClientMessage::ScienceInventory { .. }
             | ClientMessage::TransmitScience { .. }
             | ClientMessage::RecoverVessel { .. }
             | ClientMessage::ScienceInfo
