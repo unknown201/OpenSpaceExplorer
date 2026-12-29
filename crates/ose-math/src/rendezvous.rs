@@ -344,7 +344,7 @@ pub fn relative(
     let closing = -target_minus_own_velocity.dot(offset.normalized());
     let speed = target_minus_own_velocity.length();
     let stopping = (acceleration.is_finite() && acceleration > 1e-8)
-        .then(|| speed * speed / (2.0 * acceleration));
+        .then_some(speed * speed / (2.0 * acceleration));
     Some(RelativeMotion {
         distance_m: distance,
         closing_mps: closing,
