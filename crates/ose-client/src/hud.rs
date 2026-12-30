@@ -970,7 +970,7 @@ pub fn tracker_html(
 /// GetStartBurnTime` counts down to the node's time and the burn then runs for `BurnDuration`).
 /// `full_thrust_kn` 0 leaves the length unknown.
 pub fn burn_text(to_node_s: f64, dv_mps: f64, mass_t: f64, full_thrust_kn: f64) -> String {
-    let burn = (full_thrust_kn > 0.0).then(|| dv_mps * mass_t / full_thrust_kn);
+    let burn = (full_thrust_kn > 0.0).then_some(dv_mps * mass_t / full_thrust_kn);
     burn_line(to_node_s, dv_mps, burn, 0.0)
 }
 

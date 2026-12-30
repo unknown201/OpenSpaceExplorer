@@ -297,7 +297,7 @@ impl Overlay {
                 wsum += wt;
             }
         }
-        (wsum > 1e-9).then(|| sum / wsum)
+        (wsum > 1e-9).then_some(sum / wsum)
     }
 
     /// Bilinear over the cells that have ground; `None` outside or where none of the four has any.
