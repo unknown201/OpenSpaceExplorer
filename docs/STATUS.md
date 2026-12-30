@@ -7,6 +7,8 @@ correlate automatic client stall reports and manual Graphics reports with server
 
 Email sign-in uses protocol 68: six-digit email OTP, account linking, expiring single-use codes, and remembered device sessions. Campaign membership stays server-side.
 
+- Exploration journey audit (protocol 93): read-only vessel science inventory on flight selection/reload; mission flight history survives saves; boarding preserves EVA samples. See [the combined audit](reference-notes/exploration-journey.md) for measured coverage and the remaining full-flight validation.
+
 Updated 2026-10-28.
 
 ## What works

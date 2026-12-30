@@ -1275,6 +1275,25 @@ async fn exploration_science_tech_tree_and_recovery() {
         _ => None,
     })
     .await;
+    send_msg(&mut ws, &ClientMessage::ScienceInventory { vessel }).await;
+    wait_for(&mut ws, |m| match m {
+        ServerMessage::ScienceReports {
+            new,
+            carried,
+            running,
+            reason,
+            ..
+        } => {
+            assert!(reason.is_none());
+            assert!(
+                new.is_empty() && carried.is_empty() && running.is_empty(),
+                "reading inventory must not run the pod experiment"
+            );
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
     send_msg(&mut ws, &ClientMessage::RunExperiments { vessel }).await;
     let (new, carried) = wait_for(&mut ws, |m| match m {
         ServerMessage::ScienceReports {

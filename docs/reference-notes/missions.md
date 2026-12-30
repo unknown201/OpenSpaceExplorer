@@ -27,10 +27,12 @@ or water at rest, landed after flight, flag planted, vessel destroyed, report ac
 `ose_data::missions` evaluates the trees against per-vessel facts from `ose_sim::missions` (a flight log of
 highest altitude, landings, crashes and activated parts per vessel; debris is left out). The server checks the
 offered missions once a second against every campaign member's vessels; a stage passes when one vessel meets it,
-and its reward counts towards the agency's science points (times `MissionRewards`). Missions are offered as:
-every secondary agency mission with a granter at once; the primaries `Main_Kerbin_01`, `_02`, `_03` in order,
-then the remaining primaries. 40 of the 57 use only checks we support; the rest (tutorial helpers, distance
-from a mission position) are not offered.
+and its reward counts towards the agency's science points (times `MissionRewards`).
+Availability follows imported `ActivateMissionAction` links, beginning with the
+active first mission. Unsupported helper missions are not offered. The
+[combined Exploration audit](exploration-journey.md) verifies the early chain,
+turn-in accounting and flight history across save/reload, and compares all 57
+imported mission activation lists and per-stage reward definitions.
 
 Missions are accepted and turned in at Mission Control (`AcceptMission`, `TurnInMission`); rewards are paid
 on turn-in. Simplifications: events count from when their stage began rather than from the evaluation that

@@ -1,5 +1,11 @@
 # Browser end-to-end tests
 
+`scripts/check-exploration-journey.mjs` checks a fresh Exploration agency, then
+resumes a separately generated Mun science checkpoint through transmission,
+F5/F9, reconnect, recovery, mission turn-in, research and server restarts. Its
+return geometry is an explicit fixture. See the [Exploration audit](../docs/reference-notes/exploration-journey.md)
+for matching builds, environment variables, evidence and full-flight limitations.
+
 For cold/warm remote-loading profiles and the cache/preview regression tests, see
 [loading performance](../docs/loading-performance.md), `scripts/profile-loading.mjs` and
 `tests/asset_loading.spec.ts`.

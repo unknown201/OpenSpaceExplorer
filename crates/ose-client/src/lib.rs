@@ -7499,6 +7499,7 @@ impl App {
                 set_text(&self.doc, "mc-note", &msg);
             }
             ServerMessage::ScienceReports {
+                vessel,
                 new,
                 skipped,
                 carried,
@@ -7506,6 +7507,9 @@ impl App {
                 running,
                 ..
             } => {
+                if self.flying != Some(vessel) {
+                    return;
+                }
                 self.running = running;
                 self.running_since_ms = now_ms();
                 self.carried = carried.clone();
@@ -7535,12 +7539,16 @@ impl App {
                 }
             }
             ServerMessage::ExperimentFinished {
+                vessel,
                 part,
                 experiment,
                 reports,
                 interrupted,
                 ..
             } => {
+                if self.flying != Some(vessel) {
+                    return;
+                }
                 self.running
                     .retain(|r| !(r.part == part && r.experiment == experiment));
                 self.carried.extend(reports.iter().cloned());
@@ -7843,6 +7851,7 @@ impl App {
                         self.revert_vessel = None;
                     }
                     if action != ose_net::SaveAction::QuickSave {
+                        self.request_science_inventory();
                         // a new start for the flight: the loss report and its records go
                         if let Some(e) = self.doc.get_element_by_id("flight-report") {
                             e.class_list().remove_1("open").ok();
@@ -12051,6 +12060,8 @@ impl App {
         self.lesson_event("LaunchSequenceInitiatedMessage");
         self.flying = Some(vessel);
         self.take_control_if_free();
+        self.running.clear();
+        self.request_science_inventory();
         self.rdv_start(vessel);
         // The server keeps a target per vessel; the one picked carries over to the vessel flown now.
         if self.target == Some(ose_net::TargetId::Vessel(vessel)) {
@@ -12153,6 +12164,12 @@ impl App {
         self.flight_craft = None;
         if let Some(el) = self.doc.get_element_by_id("flight-hud") {
             el.class_list().remove_1("open").ok();
+        }
+    }
+
+    fn request_science_inventory(&self) {
+        if let (Some(ws), Some(vessel)) = (&self.ws, self.flying) {
+            send(ws, &ClientMessage::ScienceInventory { vessel });
         }
     }
 

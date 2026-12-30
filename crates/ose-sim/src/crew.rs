@@ -827,6 +827,16 @@ impl Universe {
             .filter(|&i| st.rigid.present[i] && st.crew[i] > 0)
             .find(|&i| crew.iter().filter(|(p, _)| *p == i).count() < st.crew[i] as usize)
             .ok_or("no free seat")?;
+        // Boarding removes the EVA vessel after its animation. Move its research now,
+        // after all validation has succeeded, so returned samples are not despawned
+        // with the Kerbal. A report already aboard must still only be stored once.
+        let mut reports = self.science_carried(target);
+        for report in self.take_science(kerbal) {
+            if reports.iter().all(|r| r.key() != report.key()) {
+                reports.push(report);
+            }
+        }
+        self.set_science_carried(target, reports);
         crew.push((seat, name));
         self.set_crew(target, crew);
         // they climb in for a moment before they are gone
@@ -1319,6 +1329,30 @@ mod tests {
 
     fn k1_on_pad() -> (Universe, Entity) {
         craft_on_pad("Kerbal K1")
+    }
+
+    #[test]
+    fn boarding_transfers_samples_once_and_failed_boarding_keeps_them() {
+        let (mut u, vessel) = k1_on_pad();
+        let eva = u.go_eva(vessel, None).unwrap();
+        let sample = ose_data::science::ResearchReport {
+            experiment: "SurfaceSurvey".into(),
+            sample: true,
+            location: "Mun_Landed_MunHighlands".into(),
+            value: 108.,
+            base_value: 108.,
+        };
+        u.set_science_carried(eva, vec![sample.clone()]);
+        // A full target must not consume the Kerbal's sample.
+        u.set_crew(vessel, vec![(0, "Seat occupied".into())]);
+        assert!(u.board(eva, vessel).is_err());
+        assert_eq!(u.science_carried(eva), vec![sample.clone()]);
+        u.set_crew(vessel, vec![]);
+        // Duplicate samples from two visits still occupy one report slot.
+        u.set_science_carried(vessel, vec![sample.clone()]);
+        u.board(eva, vessel).unwrap();
+        assert!(u.science_carried(eva).is_empty());
+        assert_eq!(u.science_carried(vessel), vec![sample]);
     }
 
     fn craft_on_pad(name: &str) -> (Universe, Entity) {
